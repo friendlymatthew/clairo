@@ -1,0 +1,14 @@
+[package]
+name = "clairo"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# todo: figure out tessellation
+lyon_tessellation = "1"
+
+anyhow = "1.0.104"
+bytemuck = { version = "1.16", features = ["derive"] }
+pollster = "0.3"
+wgpu = "30.0.2"
+winit = "0.30.13"
