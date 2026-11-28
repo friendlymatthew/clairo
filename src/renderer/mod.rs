@@ -85,9 +85,9 @@ impl Renderer {
         })
     }
 
-    fn update_text_vertices(&mut self, text: &str, size: f32) -> Result<()> {
+    fn update_text_vertices(&mut self, text: &str, size: f32, cursor: usize) -> Result<()> {
         let viewport = Viewport::new(&self.window);
-        let lines = layout_plain_text(text, &self.font, size);
+        let lines = layout_plain_text(text, &self.font, size, cursor);
         let vertices = mesh_layout(&lines, &self.font, &viewport, &mut self.glyph_meshes, size)?;
 
         self.text.update_vertices(&self.device, &vertices)
@@ -110,7 +110,7 @@ impl Renderer {
         }
 
         if text_dirty {
-            self.update_text_vertices(editor_view.text, editor_view.font_size)?;
+            self.update_text_vertices(editor_view.text, editor_view.font_size, editor_view.cursor)?;
         }
 
         use wgpu::CurrentSurfaceTexture as Frame;

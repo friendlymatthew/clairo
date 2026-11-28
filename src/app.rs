@@ -103,6 +103,8 @@ impl ApplicationHandler for App {
                             self.editor.backspace()
                         }
                     }
+                    Key::Named(NamedKey::ArrowLeft) => self.editor.move_cursor_left(),
+                    Key::Named(NamedKey::ArrowRight) => self.editor.move_cursor_right(),
                     Key::Named(NamedKey::Enter) => self.editor.insert_text("\n"),
                     _ => event.text.is_some_and(|text| {
                         let printable = text.chars().collect::<String>();

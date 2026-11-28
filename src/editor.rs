@@ -1,6 +1,7 @@
 #[derive(Debug)]
 pub struct Editor {
     buffer: String,
+    cursor: usize,
     font_size: f32,
 }
 
@@ -8,6 +9,7 @@ impl Default for Editor {
     fn default() -> Self {
         Self {
             buffer: Default::default(),
+            cursor: 0,
             font_size: 18.0,
         }
     }
@@ -19,24 +21,54 @@ impl Editor {
     }
 
     pub fn insert_text(&mut self, text: &str) -> bool {
-        self.buffer.push_str(text);
-        !text.is_empty()
+        if text.is_empty() {
+            return false;
+        }
+
+        self.buffer.insert_str(self.cursor, text);
+
+        self.cursor += text.len();
+
+        true
     }
 
     pub fn delete_line(&mut self) -> bool {
-        let curr_len = self.buffer.len();
-
-        while let Some(c) = self.buffer.pop() {
-            if c == '\n' {
-                break;
-            }
+        let start = self.buffer[..self.cursor].rfind('\n').unwrap_or(0);
+        if start == self.cursor {
+            return false;
         }
-
-        curr_len != self.buffer.len()
+        self.buffer.drain(start..self.cursor);
+        self.cursor = start;
+        true
     }
 
     pub fn backspace(&mut self) -> bool {
-        self.buffer.pop().is_some()
+        let Some((start, _)) = self.buffer[..self.cursor].char_indices().next_back() else {
+            return false;
+        };
+
+        self.buffer.remove(start);
+        self.cursor = start;
+        true
+    }
+
+    pub fn move_cursor_left(&mut self) -> bool {
+        let Some((position, _)) = self.buffer[..self.cursor].char_indices().next_back() else {
+            return false;
+        };
+        self.cursor = position;
+
+        true
+    }
+
+    pub fn move_cursor_right(&mut self) -> bool {
+        let Some(ch) = self.buffer[self.cursor..].chars().next() else {
+            return false;
+        };
+
+        self.cursor += ch.len_utf8();
+
+        true
     }
 
     pub fn font_size(&self) -> f32 {
@@ -54,6 +86,7 @@ impl Editor {
         EditorView {
             text: self.text(),
             font_size: self.font_size(),
+            cursor: self.cursor,
         }
     }
 }
@@ -63,6 +96,7 @@ impl Editor {
 pub struct EditorView<'a> {
     pub text: &'a str,
     pub font_size: f32,
+    pub cursor: usize,
 }
 
 #[cfg(test)]
