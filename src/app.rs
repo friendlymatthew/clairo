@@ -9,7 +9,10 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use crate::{editor::Editor, renderer::Renderer};
+use crate::{
+    editor::{Editor, action::Action},
+    renderer::engine::Renderer,
+};
 
 pub fn run() -> Result<()> {
     let event_loop = EventLoop::new()?;
@@ -85,31 +88,39 @@ impl ApplicationHandler for App {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
-                // TODO: IF WE WERE TO ADD VIM, ESC IS RIGHT NOW USED TO CLOSE
-                if let Key::Named(NamedKey::Escape) = event.logical_key {
-                    event_loop.exit();
-                }
-
                 let changed = match event.logical_key {
+                    Key::Named(NamedKey::Escape) => self.editor.apply(Action::EnterNormalMode),
                     Key::Character(key) if self.modifiers.super_key() => match key.as_str() {
                         "+" | "=" => self.editor.zoom_by(2.0),
                         "-" | "_" => self.editor.zoom_by(-2.0),
+                        "q" => {
+                            event_loop.exit();
+                            true
+                        }
                         _ => false,
                     },
+                    Key::Character(key)
+                        if key.as_str() == "i"
+                            && !self.modifiers.control_key()
+                            && !self.modifiers.alt_key()
+                            && !self.editor.is_insert_mode() =>
+                    {
+                        self.editor.apply(Action::EnterInsertMode)
+                    }
                     Key::Named(NamedKey::Backspace) => {
                         if self.modifiers.super_key() {
                             self.editor.delete_line()
                         } else {
-                            self.editor.backspace()
+                            self.editor.apply(Action::Backspace)
                         }
                     }
-                    Key::Named(NamedKey::ArrowLeft) => self.editor.move_cursor_left(),
-                    Key::Named(NamedKey::ArrowRight) => self.editor.move_cursor_right(),
-                    Key::Named(NamedKey::Enter) => self.editor.insert_text("\n"),
+                    Key::Named(NamedKey::ArrowLeft) => self.editor.apply(Action::CursorLeft),
+                    Key::Named(NamedKey::ArrowRight) => self.editor.apply(Action::CursorRight),
+                    Key::Named(NamedKey::Enter) => self.editor.apply(Action::InsertText("\n")),
                     _ => event.text.is_some_and(|text| {
                         let printable = text.chars().collect::<String>();
 
-                        self.editor.insert_text(&printable)
+                        self.editor.apply(Action::InsertText(&printable))
                     }),
                 };
 
@@ -119,7 +130,7 @@ impl ApplicationHandler for App {
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
-                if self.editor.insert_text(&text) {
+                if self.editor.apply(Action::InsertText(&text)) {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }

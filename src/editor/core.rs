@@ -1,8 +1,12 @@
+use super::action::Action;
+
 #[derive(Debug)]
 pub struct Editor {
     buffer: String,
     cursor: usize,
     font_size: f32,
+
+    is_insert_mode: bool,
 }
 
 impl Default for Editor {
@@ -11,16 +15,53 @@ impl Default for Editor {
             buffer: Default::default(),
             cursor: 0,
             font_size: 18.0,
+            is_insert_mode: false,
         }
     }
 }
 
 impl Editor {
+    fn set_mode(&mut self, is_insert: bool) -> bool {
+        if self.is_insert_mode == is_insert {
+            return false;
+        }
+
+        self.is_insert_mode = is_insert;
+        true
+    }
+
+    pub fn is_insert_mode(&self) -> bool {
+        self.is_insert_mode
+    }
+
     pub fn text(&self) -> &str {
         &self.buffer
     }
 
-    pub fn insert_text(&mut self, text: &str) -> bool {
+    pub fn apply(&mut self, action: Action<'_>) -> bool {
+        match action {
+            Action::EnterInsertMode => self.set_mode(true),
+            Action::EnterNormalMode => self.set_mode(false),
+            Action::CursorLeft => self.move_cursor_left(),
+            Action::CursorRight => self.move_cursor_right(),
+            Action::InsertText(str) => {
+                if !self.is_insert_mode {
+                    return false;
+                }
+
+                self.insert_text(str)
+            }
+            Action::Backspace => {
+                if !self.is_insert_mode {
+                    return false;
+                }
+
+                self.backspace()
+            }
+        }
+    }
+
+    fn insert_text(&mut self, text: &str) -> bool {
         if text.is_empty() {
             return false;
         }
@@ -42,7 +83,7 @@ impl Editor {
         true
     }
 
-    pub fn backspace(&mut self) -> bool {
+    fn backspace(&mut self) -> bool {
         let Some((start, _)) = self.buffer[..self.cursor].char_indices().next_back() else {
             return false;
         };
@@ -52,7 +93,7 @@ impl Editor {
         true
     }
 
-    pub fn move_cursor_left(&mut self) -> bool {
+    fn move_cursor_left(&mut self) -> bool {
         let Some((position, _)) = self.buffer[..self.cursor].char_indices().next_back() else {
             return false;
         };
@@ -61,7 +102,7 @@ impl Editor {
         true
     }
 
-    pub fn move_cursor_right(&mut self) -> bool {
+    fn move_cursor_right(&mut self) -> bool {
         let Some(ch) = self.buffer[self.cursor..].chars().next() else {
             return false;
         };

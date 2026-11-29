@@ -1,6 +1,7 @@
 use std::collections::{HashMap, hash_map::Entry};
 
 use crate::font::{
+    Segment,
     grammar::{Glyph, TrueTypeFontFile},
     mesh::{GlyphVertex, mesh},
     outline,
@@ -38,6 +39,8 @@ const LINE_GAP: f32 = 4.0;
 pub(crate) struct TextLine<'a> {
     text: &'a str,
     baseline_y: f32,
+    top: f32,
+    bottom: f32,
     cursor_column: Option<usize>,
 }
 
@@ -46,34 +49,87 @@ pub(crate) fn layout_plain_text<'a>(
     font: &TrueTypeFontFile<'_>,
     font_size: f32,
     cursor: usize,
-) -> Vec<TextLine<'a>> {
+    cache: &mut GlyphMeshCache,
+) -> Result<Vec<TextLine<'a>>> {
     let scale = font_size / f32::from(font.head_table.units_per_em);
-    let ascent = f32::from(font.hhea_table.ascent) * scale;
-    let descent = -f32::from(font.hhea_table.descent) * scale;
-    let line_height = ascent + descent + LINE_GAP;
-    let first_baseline = PADDING + ascent + LINE_GAP / 2.0;
-
+    let shaper = TrueTypeFontShaper::from(font);
     let mut line_start = 0;
+    let mut top = PADDING;
+
     text.split('\n')
-        .enumerate()
-        .map(|(index, text)| {
+        .map(|text| {
+            let mut bounds: Option<(f32, f32)> = None;
+            for ch in text.chars() {
+                let id = drawable_glyph(font, shaper.shape_char(ch).glyph_id);
+                let glyph_bounds = match cache.bounds.entry(id) {
+                    Entry::Occupied(entry) => *entry.get(),
+                    Entry::Vacant(entry) => *entry.insert(outline_y_bounds(font, id)?),
+                };
+                if let Some((min_y, max_y)) = glyph_bounds {
+                    bounds = Some(bounds.map_or((min_y, max_y), |(min, max)| {
+                        (min.min(min_y), max.max(max_y))
+                    }));
+                }
+            }
+            let (min_y, max_y) = bounds.unwrap_or((
+                f32::from(font.hhea_table.descent),
+                f32::from(font.hhea_table.ascent),
+            ));
+            let baseline_y = top + max_y * scale;
+            let bottom = baseline_y - min_y * scale;
             let line_end = line_start + text.len();
             let cursor_column = (line_start..=line_end)
                 .contains(&cursor)
                 .then(|| cursor - line_start);
-
-            line_start = line_end + 1;
-
-            TextLine {
+            let line = TextLine {
                 text,
-                baseline_y: first_baseline + index as f32 * line_height,
+                baseline_y,
+                top,
+                bottom,
                 cursor_column,
-            }
+            };
+            top = bottom + LINE_GAP;
+            line_start = line_end + 1;
+            Ok(line)
         })
         .collect()
 }
 
-pub(crate) type GlyphMeshCache = HashMap<u16, Vec<GlyphVertex>>;
+fn drawable_glyph(font: &TrueTypeFontFile<'_>, id: u16) -> u16 {
+    match font.glyph_table.glyphs[usize::from(id)] {
+        Glyph::Compound(_) => 0,
+        _ => id,
+    }
+}
+
+fn outline_y_bounds(font: &TrueTypeFontFile<'_>, id: u16) -> Result<Option<(f32, f32)>> {
+    let mut min = f32::INFINITY;
+    let mut max = f32::NEG_INFINITY;
+    let mut include = |y: f32| {
+        min = min.min(y);
+        max = max.max(y);
+    };
+    for segment in outline(font, id)?.into_iter().flatten() {
+        include(segment.start().y);
+        include(segment.end().y);
+        if let Segment::QuadraticBezier { p0, p1, p2 } = segment {
+            // A quadratic can reach its vertical extreme between its endpoints.
+            let denominator = p0.y - 2.0 * p1.y + p2.y;
+            let t = (p0.y - p1.y) / denominator;
+            if t > 0.0 && t < 1.0 {
+                let u = 1.0 - t;
+                include(u * u * p0.y + 2.0 * u * t * p1.y + t * t * p2.y);
+            }
+        }
+    }
+    Ok((min < max).then_some((min, max)))
+}
+
+#[derive(Default)]
+pub(crate) struct GlyphMeshCache {
+    bounds: HashMap<u16, Option<(f32, f32)>>,
+    meshes: HashMap<u16, Vec<GlyphVertex>>,
+}
 
 pub(crate) fn mesh_layout(
     lines: &[TextLine<'_>],
@@ -91,13 +147,9 @@ pub(crate) fn mesh_layout(
     let shaper = TrueTypeFontShaper::from(font);
 
     let scale = font_size / f32::from(font.head_table.units_per_em);
-    let font_y_min = f32::from(font.head_table.y_min);
-    let font_y_max = f32::from(font.head_table.y_max);
 
     for line in lines {
-        let top = line.baseline_y - font_y_max * scale;
-        let bottom = line.baseline_y - font_y_min * scale;
-        if bottom <= 0.0 || top >= viewport.height {
+        if line.bottom <= 0.0 || line.top >= viewport.height {
             continue;
         }
 
@@ -115,8 +167,8 @@ pub(crate) fn mesh_layout(
                     (f32::from(shaper.shape_char(ch).advance_width) * scale).max(space_width)
                 });
 
-            let top = line.baseline_y - f32::from(font.hhea_table.ascent) * scale;
-            let bottom = line.baseline_y - f32::from(font.hhea_table.descent) * scale;
+            let top = line.top;
+            let bottom = line.bottom;
             let top_left = viewport.clip_position(cursor_x, top);
             let top_right = viewport.clip_position(cursor_x + width, top);
             let bottom_left = viewport.clip_position(cursor_x, bottom);
@@ -144,12 +196,8 @@ pub(crate) fn mesh_layout(
 
         for (column, ch) in line.text.char_indices() {
             let glyph = shaper.shape_char(ch);
-            // Glyph zero is the font's missing-glyph symbol.
-            let mesh_id = match font.glyph_table.glyphs[usize::from(glyph.glyph_id)] {
-                Glyph::Compound(_) => 0,
-                _ => glyph.glyph_id,
-            };
-            let glyph_vertices = match glyph_meshes.entry(mesh_id) {
+            let mesh_id = drawable_glyph(font, glyph.glyph_id);
+            let glyph_vertices = match glyph_meshes.meshes.entry(mesh_id) {
                 Entry::Occupied(entry) => entry.into_mut(),
                 Entry::Vacant(entry) => entry.insert(mesh(&outline(font, mesh_id)?)?),
             };
@@ -174,4 +222,28 @@ pub(crate) fn mesh_layout(
     }
 
     Ok(vertices)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::font::TrueTypeFontParser;
+
+    #[test]
+    fn visible_gap_stays_fixed_at_different_font_sizes() -> Result<()> {
+        let font = TrueTypeFontParser::new(include_bytes!("../font/Lato-Regular.ttf")).parse()?;
+        let shaper = TrueTypeFontShaper::from(&font);
+        let (first_min, _) = outline_y_bounds(&font, shaper.shape_char('g').glyph_id)?.unwrap();
+        let (_, second_max) = outline_y_bounds(&font, shaper.shape_char('x').glyph_id)?.unwrap();
+        let mut cache = GlyphMeshCache::default();
+
+        for size in [18.0, 72.0] {
+            let scale = size / f32::from(font.head_table.units_per_em);
+            let lines = layout_plain_text("g\nx", &font, size, 0, &mut cache)?;
+            let first_ink_bottom = lines[0].baseline_y - first_min * scale;
+            let second_ink_top = lines[1].baseline_y - second_max * scale;
+            assert!((second_ink_top - first_ink_bottom - LINE_GAP).abs() < 0.001);
+        }
+        Ok(())
+    }
 }
