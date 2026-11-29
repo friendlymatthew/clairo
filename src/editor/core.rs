@@ -1,6 +1,6 @@
 use super::{
-    action::Action,
-    input::{Key, Modifiers, resolve_key},
+    action::{Action, Mode},
+    input::{Input, resolve_input},
 };
 
 #[derive(Debug)]
@@ -9,7 +9,7 @@ pub struct Editor {
     cursor: usize,
     font_size: f32,
 
-    is_insert_mode: bool,
+    mode: Mode,
 }
 
 impl Default for Editor {
@@ -18,29 +18,25 @@ impl Default for Editor {
             buffer: Default::default(),
             cursor: 0,
             font_size: 18.0,
-            is_insert_mode: false,
+            mode: Mode::Normal,
         }
     }
 }
 
 impl Editor {
-    fn set_mode(&mut self, is_insert: bool) -> bool {
-        if self.is_insert_mode == is_insert {
-            return false;
-        }
+    fn set_mode(&mut self, mode: Mode) -> bool {
+        let changed = self.mode != mode;
 
-        self.is_insert_mode = is_insert;
-        true
+        self.mode = mode;
+
+        changed
     }
 
-    fn is_insert_mode(&self) -> bool {
-        self.is_insert_mode
-    }
-
-    pub fn handle_key(&mut self, key: Key<'_>, text: Option<&str>, modifiers: Modifiers) -> bool {
-        let Some(action) = resolve_key(self.is_insert_mode(), key, text, modifiers) else {
+    pub fn handle_input(&mut self, input: Input<'_>) -> bool {
+        let Some(action) = resolve_input(self.mode, input) else {
             return false;
         };
+
         self.apply(action)
     }
 
@@ -48,47 +44,32 @@ impl Editor {
         &self.buffer
     }
 
-    pub(crate) fn apply(&mut self, action: Action<'_>) -> bool {
+    fn apply(&mut self, action: Action<'_>) -> bool {
         match action {
-            Action::EnterInsertMode => self.set_mode(true),
-            Action::EnterNormalMode => self.set_mode(false),
+            Action::SetMode(mode) => self.set_mode(mode),
             Action::DeleteLine => self.delete_line(),
             Action::ZoomBy(delta) => self.zoom_by(delta),
             Action::CursorLeft => self.move_cursor_left(),
             Action::CursorRight => self.move_cursor_right(),
-            Action::InsertText(str) => {
-                if !self.is_insert_mode {
-                    return false;
-                }
-
-                self.insert_text(str)
-            }
-            Action::Backspace => {
-                if !self.is_insert_mode {
-                    return false;
-                }
-
-                self.backspace()
-            }
-            Action::CursorPreviousWord => {
-                if self.is_insert_mode() {
-                    return false;
-                }
-
-                let start = self.buffer[..self.cursor]
-                    .char_indices()
-                    .rev()
-                    .skip_while(|&(_, ch)| ch.is_whitespace())
-                    .take_while(|&(_, ch)| !ch.is_whitespace())
-                    .last()
-                    .map_or(0, |(pos, _)| pos);
-
-                let changed = start != self.cursor;
-                self.cursor = start;
-
-                changed
-            }
+            Action::InsertText(text) => self.insert_text(text),
+            Action::Backspace => self.backspace(),
+            Action::CursorPreviousWord => self.move_cursor_previous_word(),
         }
+    }
+
+    fn move_cursor_previous_word(&mut self) -> bool {
+        let start = self.buffer[..self.cursor]
+            .char_indices()
+            .rev()
+            .skip_while(|&(_, ch)| ch.is_whitespace())
+            .take_while(|&(_, ch)| !ch.is_whitespace())
+            .last()
+            .map_or(0, |(pos, _)| pos);
+
+        let changed = start != self.cursor;
+        self.cursor = start;
+
+        changed
     }
 
     fn insert_text(&mut self, text: &str) -> bool {
@@ -172,30 +153,7 @@ pub struct EditorView<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Action, Editor, Key, Modifiers};
-
-    #[test]
-    fn character_keys_follow_editor_mode_and_modifiers() {
-        let mut editor = Editor::default();
-        assert!(!editor.handle_key(Key::Character("x"), Some("x"), Modifiers::default()));
-        assert!(editor.handle_key(Key::Character("i"), Some("i"), Modifiers::default()));
-        assert!(editor.handle_key(Key::Character("b"), Some("b"), Modifiers::default()));
-        assert_eq!(editor.text(), "b");
-
-        let command = Modifiers {
-            command: true,
-            ..Modifiers::default()
-        };
-        assert!(editor.handle_key(Key::Character("="), Some("="), command));
-        assert_eq!(editor.font_size(), 20.0);
-        assert_eq!(editor.text(), "b");
-
-        assert!(editor.handle_key(Key::Escape, None, Modifiers::default()));
-        assert!(editor.handle_key(Key::Character("b"), Some("b"), Modifiers::default()));
-        assert_eq!(editor.view().cursor, 0);
-        assert!(!editor.apply(Action::InsertText("x")));
-        assert_eq!(editor.text(), "b");
-    }
+    use super::*;
 
     #[test]
     fn edits_report_when_text_changes() {

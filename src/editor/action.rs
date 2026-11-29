@@ -1,11 +1,16 @@
-pub enum Action<'a> {
-    EnterInsertMode,
-    EnterNormalMode,
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Mode {
+    Normal,
+    Insert,
+}
+
+pub(crate) enum Action<'a> {
+    SetMode(Mode),
     CursorLeft,
     CursorRight,
-    CursorPreviousWord,
-    InsertText(&'a str),
-    Backspace,
     DeleteLine,
     ZoomBy(f32),
+    InsertText(&'a str),
+    Backspace,
+    CursorPreviousWord,
 }

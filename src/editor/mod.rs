@@ -1,4 +1,4 @@
-pub(crate) mod action;
+mod action;
 mod core;
 pub(crate) mod input;
 

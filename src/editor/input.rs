@@ -1,4 +1,4 @@
-use crate::editor::action::Action;
+use crate::editor::action::{Action, Mode};
 
 pub enum Key<'a> {
     Character(&'a str),
@@ -17,30 +17,55 @@ pub struct Modifiers {
     pub alt: bool,
 }
 
-pub(super) fn resolve_key<'a>(
-    is_insert_mode: bool,
+pub enum Input<'a> {
+    Key {
+        key: Key<'a>,
+        text: Option<&'a str>,
+        modifiers: Modifiers,
+    },
+    ImeCommit(&'a str),
+}
+
+pub fn resolve_input(mode: Mode, input: Input<'_>) -> Option<Action<'_>> {
+    match input {
+        Input::Key {
+            key,
+            text,
+            modifiers,
+        } => resolve_key(mode, key, text, modifiers),
+        Input::ImeCommit(text) => (mode == Mode::Insert).then_some(Action::InsertText(text)),
+    }
+}
+
+fn resolve_key<'a>(
+    mode: Mode,
     key: Key<'_>,
     text: Option<&'a str>,
     modifiers: Modifiers,
 ) -> Option<Action<'a>> {
     match key {
-        Key::Escape => Some(Action::EnterNormalMode),
-        Key::Character(key) if modifiers.command => match key {
-            "+" | "=" => Some(Action::ZoomBy(2.0)),
-            "-" | "_" => Some(Action::ZoomBy(-2.0)),
-            _ => None,
-        },
-        Key::Character(key) if !is_insert_mode && !modifiers.control && !modifiers.alt => match key
-        {
-            "i" => Some(Action::EnterInsertMode),
-            "b" => Some(Action::CursorPreviousWord),
-            _ => None,
-        },
+        // global keybindings, agnostic of which mode you're in
+        Key::Escape => Some(Action::SetMode(Mode::Normal)),
+        Key::Character("+" | "=") if modifiers.command => Some(Action::ZoomBy(2.0)),
+        Key::Character("-" | "_") if modifiers.command => Some(Action::ZoomBy(-2.0)),
+        Key::Character(_) if modifiers.command => None,
         Key::Backspace if modifiers.command => Some(Action::DeleteLine),
-        Key::Backspace => Some(Action::Backspace),
         Key::Left => Some(Action::CursorLeft),
         Key::Right => Some(Action::CursorRight),
-        Key::Enter => Some(Action::InsertText("\n")),
-        _ => text.map(Action::InsertText),
+        key => match mode {
+            Mode::Insert => match key {
+                Key::Backspace => Some(Action::Backspace),
+                Key::Enter => Some(Action::InsertText("\n")),
+                _ => text.map(Action::InsertText),
+            },
+            Mode::Normal => match key {
+                Key::Character(key) if !modifiers.control && !modifiers.alt => match key {
+                    "i" => Some(Action::SetMode(Mode::Insert)),
+                    "b" => Some(Action::CursorPreviousWord),
+                    _ => None,
+                },
+                _ => None,
+            },
+        },
     }
 }

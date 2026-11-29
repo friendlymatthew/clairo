@@ -12,8 +12,7 @@ use winit::{
 use crate::{
     editor::{
         Editor,
-        action::Action,
-        input::{Key as EditorKey, Modifiers as EditorModifiers},
+        input::{Input, Key as EditorKey, Modifiers as EditorModifiers},
     },
     renderer::engine::Renderer,
 };
@@ -112,16 +111,17 @@ impl ApplicationHandler for App {
                     alt: self.modifiers.alt_key(),
                 };
 
-                if self
-                    .editor
-                    .handle_key(key, event.text.as_deref(), modifiers)
-                {
+                if self.editor.handle_input(Input::Key {
+                    key,
+                    text: event.text.as_deref(),
+                    modifiers,
+                }) {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
-                if self.editor.apply(Action::InsertText(&text)) {
+                if self.editor.handle_input(Input::ImeCommit(&text)) {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }
