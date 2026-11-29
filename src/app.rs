@@ -10,7 +10,11 @@ use winit::{
 };
 
 use crate::{
-    editor::{Editor, action::Action},
+    editor::{
+        Editor,
+        action::Action,
+        input::{Key as EditorKey, Modifiers as EditorModifiers},
+    },
     renderer::engine::Renderer,
 };
 
@@ -88,51 +92,30 @@ impl ApplicationHandler for App {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
-                let changed = match event.logical_key {
-                    Key::Named(NamedKey::Escape) => self.editor.apply(Action::EnterNormalMode),
-                    Key::Character(key) if self.modifiers.super_key() => match key.as_str() {
-                        "+" | "=" => self.editor.zoom_by(2.0),
-                        "-" | "_" => self.editor.zoom_by(-2.0),
-                        "q" => {
-                            event_loop.exit();
-                            true
-                        }
-                        _ => false,
-                    },
-                    Key::Character(key)
-                        if key.as_str() == "i"
-                            && !self.modifiers.control_key()
-                            && !self.modifiers.alt_key()
-                            && !self.editor.is_insert_mode() =>
-                    {
-                        self.editor.apply(Action::EnterInsertMode)
+                let key = match &event.logical_key {
+                    Key::Character(key) if self.modifiers.super_key() && key.as_str() == "q" => {
+                        event_loop.exit();
+                        return;
                     }
-                    Key::Character(key)
-                        if key.as_str() == "b"
-                            && !self.modifiers.control_key()
-                            && !self.modifiers.alt_key()
-                            && !self.editor.is_insert_mode() =>
-                    {
-                        self.editor.apply(Action::CursorPreviousWord)
-                    }
-                    Key::Named(NamedKey::Backspace) => {
-                        if self.modifiers.super_key() {
-                            self.editor.delete_line()
-                        } else {
-                            self.editor.apply(Action::Backspace)
-                        }
-                    }
-                    Key::Named(NamedKey::ArrowLeft) => self.editor.apply(Action::CursorLeft),
-                    Key::Named(NamedKey::ArrowRight) => self.editor.apply(Action::CursorRight),
-                    Key::Named(NamedKey::Enter) => self.editor.apply(Action::InsertText("\n")),
-                    _ => event.text.is_some_and(|text| {
-                        let printable = text.chars().collect::<String>();
-
-                        self.editor.apply(Action::InsertText(&printable))
-                    }),
+                    Key::Character(key) => EditorKey::Character(key.as_str()),
+                    Key::Named(NamedKey::Escape) => EditorKey::Escape,
+                    Key::Named(NamedKey::Backspace) => EditorKey::Backspace,
+                    Key::Named(NamedKey::ArrowLeft) => EditorKey::Left,
+                    Key::Named(NamedKey::ArrowRight) => EditorKey::Right,
+                    Key::Named(NamedKey::Enter) => EditorKey::Enter,
+                    _ => EditorKey::Other,
                 };
 
-                if changed {
+                let modifiers = EditorModifiers {
+                    command: self.modifiers.super_key(),
+                    control: self.modifiers.control_key(),
+                    alt: self.modifiers.alt_key(),
+                };
+
+                if self
+                    .editor
+                    .handle_key(key, event.text.as_deref(), modifiers)
+                {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }

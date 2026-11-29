@@ -6,4 +6,6 @@ pub enum Action<'a> {
     CursorPreviousWord,
     InsertText(&'a str),
     Backspace,
+    DeleteLine,
+    ZoomBy(f32),
 }

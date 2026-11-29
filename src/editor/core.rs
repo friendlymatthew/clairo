@@ -1,4 +1,7 @@
-use super::action::Action;
+use super::{
+    action::Action,
+    input::{Key, Modifiers, resolve_key},
+};
 
 #[derive(Debug)]
 pub struct Editor {
@@ -30,18 +33,27 @@ impl Editor {
         true
     }
 
-    pub fn is_insert_mode(&self) -> bool {
+    fn is_insert_mode(&self) -> bool {
         self.is_insert_mode
+    }
+
+    pub fn handle_key(&mut self, key: Key<'_>, text: Option<&str>, modifiers: Modifiers) -> bool {
+        let Some(action) = resolve_key(self.is_insert_mode(), key, text, modifiers) else {
+            return false;
+        };
+        self.apply(action)
     }
 
     pub fn text(&self) -> &str {
         &self.buffer
     }
 
-    pub fn apply(&mut self, action: Action<'_>) -> bool {
+    pub(crate) fn apply(&mut self, action: Action<'_>) -> bool {
         match action {
             Action::EnterInsertMode => self.set_mode(true),
             Action::EnterNormalMode => self.set_mode(false),
+            Action::DeleteLine => self.delete_line(),
+            Action::ZoomBy(delta) => self.zoom_by(delta),
             Action::CursorLeft => self.move_cursor_left(),
             Action::CursorRight => self.move_cursor_right(),
             Action::InsertText(str) => {
@@ -91,7 +103,7 @@ impl Editor {
         true
     }
 
-    pub fn delete_line(&mut self) -> bool {
+    fn delete_line(&mut self) -> bool {
         let start = self.buffer[..self.cursor].rfind('\n').unwrap_or(0);
         if start == self.cursor {
             return false;
@@ -134,7 +146,7 @@ impl Editor {
         self.font_size
     }
 
-    pub fn zoom_by(&mut self, delta: f32) -> bool {
+    fn zoom_by(&mut self, delta: f32) -> bool {
         let new_size = (self.font_size + delta).clamp(8.0, 690.0);
         self.font_size = new_size;
 
@@ -160,7 +172,30 @@ pub struct EditorView<'a> {
 
 #[cfg(test)]
 mod tests {
-    use super::Editor;
+    use super::{Action, Editor, Key, Modifiers};
+
+    #[test]
+    fn character_keys_follow_editor_mode_and_modifiers() {
+        let mut editor = Editor::default();
+        assert!(!editor.handle_key(Key::Character("x"), Some("x"), Modifiers::default()));
+        assert!(editor.handle_key(Key::Character("i"), Some("i"), Modifiers::default()));
+        assert!(editor.handle_key(Key::Character("b"), Some("b"), Modifiers::default()));
+        assert_eq!(editor.text(), "b");
+
+        let command = Modifiers {
+            command: true,
+            ..Modifiers::default()
+        };
+        assert!(editor.handle_key(Key::Character("="), Some("="), command));
+        assert_eq!(editor.font_size(), 20.0);
+        assert_eq!(editor.text(), "b");
+
+        assert!(editor.handle_key(Key::Escape, None, Modifiers::default()));
+        assert!(editor.handle_key(Key::Character("b"), Some("b"), Modifiers::default()));
+        assert_eq!(editor.view().cursor, 0);
+        assert!(!editor.apply(Action::InsertText("x")));
+        assert_eq!(editor.text(), "b");
+    }
 
     #[test]
     fn edits_report_when_text_changes() {
