@@ -107,6 +107,14 @@ impl ApplicationHandler for App {
                     {
                         self.editor.apply(Action::EnterInsertMode)
                     }
+                    Key::Character(key)
+                        if key.as_str() == "b"
+                            && !self.modifiers.control_key()
+                            && !self.modifiers.alt_key()
+                            && !self.editor.is_insert_mode() =>
+                    {
+                        self.editor.apply(Action::CursorPreviousWord)
+                    }
                     Key::Named(NamedKey::Backspace) => {
                         if self.modifiers.super_key() {
                             self.editor.delete_line()

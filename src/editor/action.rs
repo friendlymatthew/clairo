@@ -3,6 +3,7 @@ pub enum Action<'a> {
     EnterNormalMode,
     CursorLeft,
     CursorRight,
+    CursorPreviousWord,
     InsertText(&'a str),
     Backspace,
 }

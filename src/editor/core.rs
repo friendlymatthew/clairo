@@ -58,6 +58,24 @@ impl Editor {
 
                 self.backspace()
             }
+            Action::CursorPreviousWord => {
+                if self.is_insert_mode() {
+                    return false;
+                }
+
+                let start = self.buffer[..self.cursor]
+                    .char_indices()
+                    .rev()
+                    .skip_while(|&(_, ch)| ch.is_whitespace())
+                    .take_while(|&(_, ch)| !ch.is_whitespace())
+                    .last()
+                    .map_or(0, |(pos, _)| pos);
+
+                let changed = start != self.cursor;
+                self.cursor = start;
+
+                changed
+            }
         }
     }
 
