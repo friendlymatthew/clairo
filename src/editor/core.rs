@@ -17,7 +17,7 @@ impl Default for Editor {
         Self {
             buffer: Default::default(),
             cursor: 0,
-            font_size: 18.0,
+            font_size: 22.0,
             mode: Mode::Normal,
         }
     }
@@ -139,6 +139,10 @@ impl Editor {
             text: self.text(),
             font_size: self.font_size(),
             cursor: self.cursor,
+            status_text: match self.mode {
+                Mode::Normal => "NORMAL",
+                Mode::Insert => "INSERT",
+            },
         }
     }
 }
@@ -149,6 +153,7 @@ pub struct EditorView<'a> {
     pub text: &'a str,
     pub font_size: f32,
     pub cursor: usize,
+    pub status_text: &'a str,
 }
 
 #[cfg(test)]

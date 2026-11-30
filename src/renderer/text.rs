@@ -1,3 +1,5 @@
+use super::layout::EditorLayout;
+
 use anyhow::Result;
 use wgpu::util::DeviceExt;
 
@@ -7,13 +9,14 @@ pub(crate) struct TextVertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
     pub side: f32,
-    pub ink: f32,
+    pub font_color: f32,
 }
 
 pub struct TextRenderer {
     pipeline: wgpu::RenderPipeline,
     vertices: Option<wgpu::Buffer>,
     vertex_count: u32,
+    document_vertex_count: u32,
     samples: u32,
     msaa_target: Option<wgpu::Texture>,
 }
@@ -22,7 +25,6 @@ impl TextRenderer {
     pub fn new(
         device: &wgpu::Device,
         surface_format: wgpu::TextureFormat,
-        vertices: &[TextVertex],
         samples: u32,
     ) -> Result<Self> {
         let shader = device.create_shader_module(wgpu::include_wgsl!("text.wgsl"));
@@ -60,23 +62,24 @@ impl TextRenderer {
             cache: None,
         });
 
-        let mut renderer = Self {
+        Ok(Self {
             pipeline,
             vertices: None,
             vertex_count: 0,
+            document_vertex_count: 0,
             samples,
             msaa_target: None,
-        };
-        renderer.update_vertices(device, vertices)?;
-        Ok(renderer)
+        })
     }
 
     pub fn update_vertices(
         &mut self,
         device: &wgpu::Device,
         vertices: &[TextVertex],
+        document_vertex_count: usize,
     ) -> Result<()> {
         let vertex_count = vertices.len().try_into()?;
+
         self.vertices = (!vertices.is_empty()).then(|| {
             device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("glyph triangles"),
@@ -84,15 +87,19 @@ impl TextRenderer {
                 usage: wgpu::BufferUsages::VERTEX,
             })
         });
+
         self.vertex_count = vertex_count;
+        self.document_vertex_count = document_vertex_count.try_into()?;
+
         Ok(())
     }
 
-    pub fn render(
+    pub(super) fn render(
         &mut self,
         device: &wgpu::Device,
         encoder: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
+        layout: &EditorLayout,
     ) {
         let surface = view.texture();
         let size = surface.size();
@@ -144,9 +151,24 @@ impl TextRenderer {
         });
 
         pass.set_pipeline(&self.pipeline);
+
         if let Some(vertices) = &self.vertices {
             pass.set_vertex_buffer(0, vertices.slice(..));
-            pass.draw(0..self.vertex_count, 0..1);
+
+            let regions = [
+                (&layout.editor, 0..self.document_vertex_count),
+                (
+                    &layout.status_bar,
+                    self.document_vertex_count..self.vertex_count,
+                ),
+            ];
+
+            for (bounds, vertices) in regions {
+                if bounds.width > 0 && bounds.height > 0 && !vertices.is_empty() {
+                    pass.set_scissor_rect(bounds.x, bounds.y, bounds.width, bounds.height);
+                    pass.draw(vertices, 0..1);
+                }
+            }
         }
     }
 }

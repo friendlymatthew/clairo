@@ -9,7 +9,9 @@ use crate::{
 };
 
 use super::{
-    layout::{GlyphMeshCache, Viewport, layout_plain_text, mesh_layout},
+    layout::{
+        EditorLayout, GlyphMeshCache, Viewport, append_status_bar, layout_plain_text, mesh_layout,
+    },
     text::TextRenderer,
 };
 
@@ -25,7 +27,7 @@ pub struct Renderer {
 }
 
 impl Renderer {
-    pub(crate) async fn new(window: Arc<Window>) -> Result<Self> {
+    pub async fn new(window: Arc<Window>) -> Result<Self> {
         let started = Instant::now();
         let instance = wgpu::Instance::default();
         let surface = instance.create_surface(window.clone())?;
@@ -67,7 +69,7 @@ impl Renderer {
             1
         };
 
-        let text = TextRenderer::new(&device, config.format, &[], samples)?;
+        let text = TextRenderer::new(&device, config.format, samples)?;
         eprintln!("Text renderer setup took {:?}", started.elapsed());
 
         Ok(Self {
@@ -82,15 +84,48 @@ impl Renderer {
         })
     }
 
-    fn update_text_vertices(&mut self, text: &str, size: f32, cursor: usize) -> Result<()> {
-        let viewport = Viewport::new(&self.window);
-        let lines = layout_plain_text(text, &self.font, size, cursor, &mut self.glyph_meshes)?;
-        let vertices = mesh_layout(&lines, &self.font, &viewport, &mut self.glyph_meshes, size)?;
+    fn update(
+        &mut self,
+        view: EditorView<'_>,
+        layout: &EditorLayout,
+        size: PhysicalSize<u32>,
+        scale_factor: f64,
+    ) -> Result<()> {
+        let viewport = Viewport::new(size, scale_factor);
 
-        self.text.update_vertices(&self.device, &vertices)
+        let lines = layout_plain_text(
+            view.text,
+            &self.font,
+            view.font_size,
+            Some(view.cursor),
+            &mut self.glyph_meshes,
+        )?;
+
+        let mut vertices = mesh_layout(
+            &lines,
+            &self.font,
+            &viewport,
+            &mut self.glyph_meshes,
+            view.font_size,
+        )?;
+
+        let document_vertex_count = vertices.len();
+
+        append_status_bar(
+            &mut vertices,
+            view.status_text,
+            &self.font,
+            &viewport,
+            &layout.status_bar,
+            scale_factor,
+            &mut self.glyph_meshes,
+        )?;
+
+        self.text
+            .update_vertices(&self.device, &vertices, document_vertex_count)
     }
 
-    pub(crate) fn resize(&mut self, size: PhysicalSize<u32>) {
+    pub fn resize(&mut self, size: PhysicalSize<u32>) {
         if size.width == 0 || size.height == 0 {
             return;
         }
@@ -100,14 +135,18 @@ impl Renderer {
         self.surface.configure(&self.device, &self.config);
     }
 
-    pub(crate) fn render(&mut self, editor_view: EditorView<'_>, text_dirty: bool) -> Result<()> {
+    pub fn render(&mut self, editor_view: EditorView<'_>, text_dirty: bool) -> Result<()> {
         let size = self.window.inner_size();
         if size.width == 0 || size.height == 0 {
             return Ok(());
         }
 
+        let size = PhysicalSize::new(self.config.width, self.config.height);
+        let scale_factor = self.window.scale_factor();
+        let layout = EditorLayout::new(size, scale_factor);
+
         if text_dirty {
-            self.update_text_vertices(editor_view.text, editor_view.font_size, editor_view.cursor)?;
+            self.update(editor_view, &layout, size, scale_factor)?;
         }
 
         use wgpu::CurrentSurfaceTexture as Frame;
@@ -122,7 +161,7 @@ impl Renderer {
 
         let mut encoder = self.device.create_command_encoder(&Default::default());
 
-        self.text.render(&self.device, &mut encoder, &view);
+        self.text.render(&self.device, &mut encoder, &view, &layout);
 
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
