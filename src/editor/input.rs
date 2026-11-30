@@ -70,7 +70,7 @@ fn resolve_key<'a>(
                     "b" => Some(Action::CursorPreviousWord),
                     ":" => Some(Action::SetMode(Mode::Status)),
                     "l" => Some(Action::CursorRight),
-                    "j" => Some(Action::CursorLeft),
+                    "h" => Some(Action::CursorLeft),
                     _ => None,
                 },
                 _ => None,
