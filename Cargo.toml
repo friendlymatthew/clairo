@@ -1,7 +1,21 @@
 [package]
-name = "clairo"
-version = "0.1.0"
 edition = "2024"
+name = "clairo"
+version = "0.1.1"
+authors = ["friendlymatthew"]
+description = "a performative text editor"
+readme = "README.md"
+keywords = [
+    "editor",
+    "rust",
+    "wgpu",
+    "gpu",
+    "shader",
+]
+license = "MIT"
+repository = "https://github.com/friendlymatthew/clairo"
+
+
 
 [dependencies]
 # todo: figure out tessellation
