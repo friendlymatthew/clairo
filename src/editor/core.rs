@@ -34,13 +34,19 @@ impl Default for Editor {
 }
 
 impl Editor {
-    fn set_mode(&mut self, mode: Mode) -> bool {
-        let changed = self.mode != mode;
+    fn set_mode(&mut self, to_mode: Mode) -> bool {
+        let from_mode = self.mode;
 
-        self.mode = mode;
+        let changed = from_mode != to_mode;
 
-        if changed && matches!(mode, Mode::Status) {
+        self.mode = to_mode;
+
+        if changed && matches!(to_mode, Mode::Status) {
             return self.insert_status_text(":");
+        }
+
+        if changed && matches!(from_mode, Mode::Status) {
+            self.status_buffer.clear();
         }
 
         changed
