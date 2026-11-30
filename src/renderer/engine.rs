@@ -56,6 +56,10 @@ impl Renderer {
             .parse()
             .context("could not parse Lato")?;
 
+        // let font = TrueTypeFontParser::new(include_bytes!("../font/Englebert-Regular.ttf"))
+        //     .parse()
+        //     .unwrap();
+
         eprintln!("font parsing took {:?}", started.elapsed());
 
         let started = Instant::now();

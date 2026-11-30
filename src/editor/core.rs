@@ -183,18 +183,18 @@ impl Editor {
             return false;
         }
 
-        let status_buffer_text = std::mem::take(&mut self.status_buffer);
+        let status_buffer_text = std::mem::take(&mut self.status_buffer)
+            .chars()
+            .collect::<Vec<_>>();
 
-        match status_buffer_text.as_str() {
-            ":wq" => match self.file_path.as_ref() {
-                None => {
-                    todo!("probably have to prompt the user on what they want to save it as...")
-                }
-                Some(p) => fs::file::write(p, self.view()).unwrap(),
-            },
-
-            // this is just a placeholder so warnings are quelled
-            ":" => {}
+        match status_buffer_text.as_slice() {
+            [':', 'w', 'q'] if let Some(fp) = self.file_path.as_ref() => {
+                fs::file::write(fp, self.view()).expect("failed to write")
+            }
+            [':', 'w', ' ', fp @ ..] => {
+                let fp = fp.iter().collect::<String>();
+                fs::file::write(&fp, self.view()).expect("failed to write")
+            }
             _ => {}
         }
 
