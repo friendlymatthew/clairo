@@ -62,9 +62,15 @@ fn resolve_key<'a>(
                 Key::Character(key) if !modifiers.control && !modifiers.alt => match key {
                     "i" => Some(Action::SetMode(Mode::Insert)),
                     "b" => Some(Action::CursorPreviousWord),
+                    ":" => Some(Action::SetMode(Mode::Status)),
                     _ => None,
                 },
                 _ => None,
+            },
+            Mode::Status => match key {
+                Key::Backspace => Some(Action::Backspace),
+                Key::Enter => Some(Action::RunStatusCommand),
+                _ => text.map(Action::InsertText),
             },
         },
     }

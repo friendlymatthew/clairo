@@ -2,6 +2,7 @@
 pub(crate) enum Mode {
     Normal,
     Insert,
+    Status,
 }
 
 pub(crate) enum Action<'a> {
@@ -13,4 +14,5 @@ pub(crate) enum Action<'a> {
     InsertText(&'a str),
     Backspace,
     CursorPreviousWord,
+    RunStatusCommand,
 }

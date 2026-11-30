@@ -10,6 +10,8 @@ pub struct Editor {
     font_size: f32,
 
     mode: Mode,
+
+    status_buffer: String,
 }
 
 impl Default for Editor {
@@ -19,6 +21,7 @@ impl Default for Editor {
             cursor: 0,
             font_size: 22.0,
             mode: Mode::Normal,
+            status_buffer: Default::default(),
         }
     }
 }
@@ -28,6 +31,10 @@ impl Editor {
         let changed = self.mode != mode;
 
         self.mode = mode;
+
+        if changed && matches!(mode, Mode::Status) {
+            return self.insert_status_text(":");
+        }
 
         changed
     }
@@ -51,9 +58,21 @@ impl Editor {
             Action::ZoomBy(delta) => self.zoom_by(delta),
             Action::CursorLeft => self.move_cursor_left(),
             Action::CursorRight => self.move_cursor_right(),
-            Action::InsertText(text) => self.insert_text(text),
-            Action::Backspace => self.backspace(),
+            Action::InsertText(text) => match self.mode {
+                Mode::Normal => false,
+                Mode::Insert => self.insert_text(text),
+                Mode::Status => self.insert_status_text(text),
+            },
+            Action::Backspace => match self.mode {
+                Mode::Normal => false,
+                Mode::Insert => self.backspace(),
+                Mode::Status => self.backspace_status(),
+            },
             Action::CursorPreviousWord => self.move_cursor_previous_word(),
+            Action::RunStatusCommand => match self.mode {
+                Mode::Normal | Mode::Insert => false,
+                Mode::Status => self.run_status_command(),
+            },
         }
     }
 
@@ -70,6 +89,17 @@ impl Editor {
         self.cursor = start;
 
         changed
+    }
+
+    fn insert_status_text(&mut self, text: &str) -> bool {
+        if text.is_empty() {
+            return false;
+        }
+
+        // we don't need to insert_str because status text writing is linear
+        self.status_buffer.push_str(text);
+
+        true
     }
 
     fn insert_text(&mut self, text: &str) -> bool {
@@ -104,6 +134,16 @@ impl Editor {
         true
     }
 
+    fn backspace_status(&mut self) -> bool {
+        let Some((start, _)) = self.status_buffer.char_indices().next_back() else {
+            return false;
+        };
+
+        self.status_buffer.remove(start);
+
+        true
+    }
+
     fn move_cursor_left(&mut self) -> bool {
         let Some((position, _)) = self.buffer[..self.cursor].char_indices().next_back() else {
             return false;
@@ -119,6 +159,22 @@ impl Editor {
         };
 
         self.cursor += ch.len_utf8();
+
+        true
+    }
+
+    fn run_status_command(&mut self) -> bool {
+        if self.status_buffer.is_empty() {
+            return false;
+        }
+
+        let status_buffer_text = std::mem::take(&mut self.status_buffer);
+
+        match status_buffer_text.as_str() {
+            ":wq" => todo!("how can i save and quit"),
+            // ":q" => todo!("how can i quit out of a file without saving changes?"),
+            _ => return false,
+        }
 
         true
     }
@@ -140,8 +196,9 @@ impl Editor {
             font_size: self.font_size(),
             cursor: self.cursor,
             status_text: match self.mode {
-                Mode::Normal => "NORMAL",
-                Mode::Insert => "INSERT",
+                Mode::Normal => "normal",
+                Mode::Insert => "insert",
+                Mode::Status => &self.status_buffer,
             },
         }
     }
