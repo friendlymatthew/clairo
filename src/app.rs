@@ -128,17 +128,23 @@ impl ApplicationHandler for App {
                     alt: self.modifiers.alt_key(),
                 };
 
-                if self.editor.handle_input(Input::Key {
-                    key,
-                    text: event.text.as_deref(),
-                    modifiers,
-                }) {
+                if self.editor.handle_input(
+                    Input::Key {
+                        key,
+                        text: event.text.as_deref(),
+                        modifiers,
+                    },
+                    event_loop,
+                ) {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
-                if self.editor.handle_input(Input::ImeCommit(&text)) {
+                if self
+                    .editor
+                    .handle_input(Input::ImeCommit(&text), event_loop)
+                {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }

@@ -1,3 +1,5 @@
+use winit::event_loop::ActiveEventLoop;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Mode {
     Normal,
@@ -15,5 +17,5 @@ pub(crate) enum Action<'a> {
     Backspace,
     CursorPreviousWord,
     CursorNextWord,
-    RunStatusCommand,
+    RunStatusCommand(&'a ActiveEventLoop),
 }

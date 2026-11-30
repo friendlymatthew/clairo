@@ -1,3 +1,5 @@
+use winit::event_loop::ActiveEventLoop;
+
 use crate::fs;
 
 use super::{
@@ -56,8 +58,8 @@ impl Editor {
         self.file_path = Some(file_path.to_string());
     }
 
-    pub fn handle_input(&mut self, input: Input<'_>) -> bool {
-        let Some(action) = resolve_input(self.mode, input) else {
+    pub fn handle_input(&mut self, input: Input<'_>, event_loop: &ActiveEventLoop) -> bool {
+        let Some(action) = resolve_input(self.mode, input, event_loop) else {
             return false;
         };
 
@@ -91,9 +93,9 @@ impl Editor {
             },
             Action::CursorPreviousWord => self.move_cursor_previous_word(),
             Action::CursorNextWord => self.move_cursor_next_word(),
-            Action::RunStatusCommand => match self.mode {
+            Action::RunStatusCommand(event_loop) => match self.mode {
                 Mode::Normal | Mode::Insert => false,
-                Mode::Status => self.run_status_command(),
+                Mode::Status => self.run_status_command(event_loop),
             },
         }
     }
@@ -207,7 +209,7 @@ impl Editor {
         true
     }
 
-    fn run_status_command(&mut self) -> bool {
+    fn run_status_command(&mut self, event_loop: &ActiveEventLoop) -> bool {
         if self.status_buffer.is_empty() {
             return false;
         }
@@ -218,14 +220,22 @@ impl Editor {
 
         match status_buffer_text.as_slice() {
             [':', 'w', 'q'] if let Some(fp) = self.file_path.as_ref() => {
-                fs::file::write(fp, self.view()).expect("failed to write")
+                fs::file::write(fp, self.view()).expect("failed to write");
+
+                event_loop.exit();
             }
             [':', 'w', ' ', fp @ ..] => {
                 let fp = fp.iter().collect::<String>();
                 fs::file::write(&fp, self.view()).expect("failed to write")
             }
-            _ => {}
+            _ => {
+                // show some unrecognized status command but remain in status mode
+                self.mode = Mode::Status;
+                return true;
+            }
         }
+
+        self.mode = Mode::Normal;
 
         true
     }

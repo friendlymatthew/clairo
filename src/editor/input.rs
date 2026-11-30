@@ -1,3 +1,5 @@
+use winit::event_loop::ActiveEventLoop;
+
 use crate::editor::action::{Action, Mode};
 
 pub enum Key<'a> {
@@ -32,13 +34,17 @@ pub enum Input<'a> {
     ImeCommit(&'a str),
 }
 
-pub fn resolve_input(mode: Mode, input: Input<'_>) -> Option<Action<'_>> {
+pub fn resolve_input<'a>(
+    mode: Mode,
+    input: Input<'a>,
+    event_loop: &'a ActiveEventLoop,
+) -> Option<Action<'a>> {
     match input {
         Input::Key {
             key,
             text,
             modifiers,
-        } => resolve_key(mode, key, text, modifiers),
+        } => resolve_key(mode, key, text, modifiers, event_loop),
         Input::ImeCommit(text) => (mode == Mode::Insert).then_some(Action::InsertText(text)),
     }
 }
@@ -48,6 +54,7 @@ fn resolve_key<'a>(
     key: Key<'_>,
     text: Option<&'a str>,
     modifiers: Modifiers,
+    event_loop: &'a ActiveEventLoop,
 ) -> Option<Action<'a>> {
     match key {
         // global keybindings, agnostic of which mode you're in
@@ -78,7 +85,7 @@ fn resolve_key<'a>(
             },
             Mode::Status => match key {
                 Key::Backspace => Some(Action::Backspace),
-                Key::Enter => Some(Action::RunStatusCommand),
+                Key::Enter => Some(Action::RunStatusCommand(event_loop)),
                 _ => text.map(Action::InsertText),
             },
         },
