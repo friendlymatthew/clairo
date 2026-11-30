@@ -63,6 +63,8 @@ fn resolve_key<'a>(
                     "i" => Some(Action::SetMode(Mode::Insert)),
                     "b" => Some(Action::CursorPreviousWord),
                     ":" => Some(Action::SetMode(Mode::Status)),
+                    "l" => Some(Action::CursorRight),
+                    "j" => Some(Action::CursorLeft),
                     _ => None,
                 },
                 _ => None,

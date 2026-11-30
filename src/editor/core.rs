@@ -1,7 +1,11 @@
+use crate::fs;
+
 use super::{
     action::{Action, Mode},
     input::{Input, resolve_input},
 };
+
+const DEFAULT_FONT_SIZE: f32 = 20.0;
 
 #[derive(Debug)]
 pub struct Editor {
@@ -12,6 +16,8 @@ pub struct Editor {
     mode: Mode,
 
     status_buffer: String,
+
+    file_path: Option<String>,
 }
 
 impl Default for Editor {
@@ -19,9 +25,10 @@ impl Default for Editor {
         Self {
             buffer: Default::default(),
             cursor: 0,
-            font_size: 22.0,
+            font_size: DEFAULT_FONT_SIZE,
             mode: Mode::Normal,
             status_buffer: Default::default(),
+            file_path: None,
         }
     }
 }
@@ -39,6 +46,10 @@ impl Editor {
         changed
     }
 
+    pub fn set_file_path(&mut self, file_path: &str) {
+        self.file_path = Some(file_path.to_string());
+    }
+
     pub fn handle_input(&mut self, input: Input<'_>) -> bool {
         let Some(action) = resolve_input(self.mode, input) else {
             return false;
@@ -49,6 +60,10 @@ impl Editor {
 
     pub fn text(&self) -> &str {
         &self.buffer
+    }
+
+    pub(crate) fn set_text(&mut self, text: String) {
+        self.buffer = text;
     }
 
     fn apply(&mut self, action: Action<'_>) -> bool {
@@ -171,9 +186,16 @@ impl Editor {
         let status_buffer_text = std::mem::take(&mut self.status_buffer);
 
         match status_buffer_text.as_str() {
-            ":wq" => todo!("how can i save and quit"),
-            // ":q" => todo!("how can i quit out of a file without saving changes?"),
-            _ => return false,
+            ":wq" => match self.file_path.as_ref() {
+                None => {
+                    todo!("probably have to prompt the user on what they want to save it as...")
+                }
+                Some(p) => fs::file::write(p, self.view()).unwrap(),
+            },
+
+            // this is just a placeholder so warnings are quelled
+            ":" => {}
+            _ => {}
         }
 
         true
@@ -206,6 +228,7 @@ impl Editor {
 
 /// an editor view contains all the necessary information
 /// the renderer needs to draw
+#[derive(Debug)]
 pub struct EditorView<'a> {
     pub text: &'a str,
     pub font_size: f32,

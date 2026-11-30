@@ -1,5 +1,7 @@
 use anyhow::Result;
 
 fn main() -> Result<()> {
-    clairo::run()
+    let mut args = std::env::args().skip(1);
+
+    clairo::run(args.next())
 }

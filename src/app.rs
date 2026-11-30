@@ -14,12 +14,29 @@ use crate::{
         Editor,
         input::{Input, Key as EditorKey, Modifiers as EditorModifiers},
     },
+    fs::{self},
     renderer::engine::Renderer,
 };
 
-pub fn run() -> Result<()> {
+pub fn run(file_path: Option<String>) -> Result<()> {
     let event_loop = EventLoop::new()?;
-    let mut app = App::default();
+
+    let mut app = {
+        let mut app = App::default();
+
+        if let Some(path) = file_path.as_ref() {
+            let mut e = Editor::default();
+            e.set_file_path(path);
+
+            if let Ok(text) = fs::file::read(path) {
+                e.set_text(text);
+            }
+
+            app.editor = e;
+        }
+
+        app
+    };
 
     event_loop.run_app(&mut app)?;
     app.error.map_or(Ok(()), Err)
