@@ -14,5 +14,6 @@ pub(crate) enum Action<'a> {
     InsertText(&'a str),
     Backspace,
     CursorPreviousWord,
+    CursorNextWord,
     RunStatusCommand,
 }

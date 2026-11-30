@@ -71,6 +71,7 @@ fn resolve_key<'a>(
                     ":" => Some(Action::SetMode(Mode::Status)),
                     "l" => Some(Action::CursorRight),
                     "h" => Some(Action::CursorLeft),
+                    "w" => Some(Action::CursorNextWord),
                     _ => None,
                 },
                 _ => None,

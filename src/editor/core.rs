@@ -90,10 +90,33 @@ impl Editor {
                 Mode::Status => self.backspace_status(),
             },
             Action::CursorPreviousWord => self.move_cursor_previous_word(),
+            Action::CursorNextWord => self.move_cursor_next_word(),
             Action::RunStatusCommand => match self.mode {
                 Mode::Normal | Mode::Insert => false,
                 Mode::Status => self.run_status_command(),
             },
+        }
+    }
+
+    fn move_cursor_next_word(&mut self) -> bool {
+        let start_cursor = self.cursor;
+
+        let mut iter = self.buffer[self.cursor..]
+            .char_indices()
+            .skip_while(|&(_, ch)| !ch.is_whitespace())
+            .skip_while(|&(_, ch)| ch.is_whitespace());
+
+        match iter.next() {
+            None => {
+                self.cursor = self.text().len();
+                true
+            }
+            Some((i, _)) => {
+                let changed = start_cursor + i != self.cursor;
+                self.cursor = start_cursor + i;
+
+                changed
+            }
         }
     }
 
