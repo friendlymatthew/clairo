@@ -17,6 +17,12 @@ pub struct Modifiers {
     pub alt: bool,
 }
 
+impl Modifiers {
+    pub fn all_false(&self) -> bool {
+        !(self.command || self.control || self.alt)
+    }
+}
+
 pub enum Input<'a> {
     Key {
         key: Key<'a>,
@@ -59,7 +65,7 @@ fn resolve_key<'a>(
                 _ => text.map(Action::InsertText),
             },
             Mode::Normal => match key {
-                Key::Character(key) if !modifiers.control && !modifiers.alt => match key {
+                Key::Character(key) if modifiers.all_false() => match key {
                     "i" => Some(Action::SetMode(Mode::Insert)),
                     "b" => Some(Action::CursorPreviousWord),
                     ":" => Some(Action::SetMode(Mode::Status)),
