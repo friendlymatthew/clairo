@@ -63,8 +63,10 @@ impl ApplicationHandler for App {
             return;
         }
 
+        let title = self.editor.file_path().unwrap_or("clairo");
+
         let attributes = Window::default_attributes()
-            .with_title("clairo")
+            .with_title(title)
             .with_maximized(true);
 
         let result = event_loop

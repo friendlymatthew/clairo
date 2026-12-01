@@ -54,6 +54,10 @@ impl Editor {
         changed
     }
 
+    pub fn file_path(&self) -> Option<&str> {
+        self.file_path.as_deref()
+    }
+
     pub fn set_file_path(&mut self, file_path: &str) {
         self.file_path = Some(file_path.to_string());
     }
