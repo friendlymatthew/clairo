@@ -121,6 +121,7 @@ impl ApplicationHandler for App {
                     Key::Named(NamedKey::ArrowLeft) => EditorKey::Left,
                     Key::Named(NamedKey::ArrowRight) => EditorKey::Right,
                     Key::Named(NamedKey::Enter) => EditorKey::Enter,
+                    Key::Named(NamedKey::Shift) => return,
                     _ => EditorKey::Other,
                 };
 

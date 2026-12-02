@@ -12,6 +12,7 @@ pub(crate) enum Action<'a> {
     CursorLeft,
     CursorRight,
     DeleteLine,
+    DeleteToNextWord,
     ZoomBy(f32),
     InsertText(&'a str),
     Backspace,

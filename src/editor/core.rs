@@ -4,7 +4,7 @@ use crate::fs;
 
 use super::{
     action::{Action, Mode},
-    input::{Input, resolve_input},
+    input::{Input, PendingCommand, resolve_input},
 };
 
 const DEFAULT_FONT_SIZE: f32 = 20.0;
@@ -16,6 +16,7 @@ pub struct Editor {
     font_size: f32,
 
     mode: Mode,
+    pending_command: Option<PendingCommand>,
 
     status_buffer: String,
 
@@ -29,6 +30,7 @@ impl Default for Editor {
             cursor: 0,
             font_size: DEFAULT_FONT_SIZE,
             mode: Mode::Normal,
+            pending_command: None,
             status_buffer: Default::default(),
             file_path: None,
         }
@@ -63,7 +65,8 @@ impl Editor {
     }
 
     pub fn handle_input(&mut self, input: Input<'_>, event_loop: &ActiveEventLoop) -> bool {
-        let Some(action) = resolve_input(self.mode, input, event_loop) else {
+        let Some(action) = resolve_input(self.mode, &mut self.pending_command, input, event_loop)
+        else {
             return false;
         };
 
@@ -82,6 +85,7 @@ impl Editor {
         match action {
             Action::SetMode(mode) => self.set_mode(mode),
             Action::DeleteLine => self.delete_line(),
+            Action::DeleteToNextWord => self.delete_to_next_word(),
             Action::ZoomBy(delta) => self.zoom_by(delta),
             Action::CursorLeft => self.move_cursor_left(),
             Action::CursorRight => self.move_cursor_right(),
@@ -104,26 +108,39 @@ impl Editor {
         }
     }
 
-    fn move_cursor_next_word(&mut self) -> bool {
-        let start_cursor = self.cursor;
-
-        let mut iter = self.buffer[self.cursor..]
+    fn next_word_position(&self) -> usize {
+        self.buffer[self.cursor..]
             .char_indices()
             .skip_while(|&(_, ch)| !ch.is_whitespace())
-            .skip_while(|&(_, ch)| ch.is_whitespace());
+            .find(|&(_, ch)| !ch.is_whitespace())
+            .map_or(self.buffer.len(), |(offset, _)| self.cursor + offset)
+    }
 
-        match iter.next() {
-            None => {
-                self.cursor = self.text().len();
-                true
-            }
-            Some((i, _)) => {
-                let changed = start_cursor + i != self.cursor;
-                self.cursor = start_cursor + i;
+    fn move_cursor_next_word(&mut self) -> bool {
+        let next = self.next_word_position();
+        let changed = self.cursor != next;
+        self.cursor = next;
+        changed
+    }
 
-                changed
-            }
-        }
+    fn delete_to_next_word(&mut self) -> bool {
+        let out = self.buffer.chars().nth(self.cursor).expect("oob");
+
+        let delete_until = if out.is_whitespace() {
+            self.buffer[self.cursor..]
+                .char_indices()
+                .find(|&(_, ch)| !ch.is_whitespace())
+                .map_or(self.buffer.len(), |(offset, _)| self.cursor + offset)
+        } else {
+            self.buffer[self.cursor..]
+                .char_indices()
+                .find(|&(_, ch)| ch.is_whitespace())
+                .map_or(self.buffer.len(), |(offset, _)| self.cursor + offset)
+        };
+
+        self.buffer.replace_range(self.cursor..delete_until, "");
+
+        true
     }
 
     fn move_cursor_previous_word(&mut self) -> bool {

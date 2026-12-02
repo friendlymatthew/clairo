@@ -34,8 +34,14 @@ pub enum Input<'a> {
     ImeCommit(&'a str),
 }
 
-pub fn resolve_input<'a>(
+#[derive(Debug)]
+pub(crate) enum PendingCommand {
+    Delete,
+}
+
+pub(crate) fn resolve_input<'a>(
     mode: Mode,
+    pending: &mut Option<PendingCommand>,
     input: Input<'a>,
     event_loop: &'a ActiveEventLoop,
 ) -> Option<Action<'a>> {
@@ -44,18 +50,20 @@ pub fn resolve_input<'a>(
             key,
             text,
             modifiers,
-        } => resolve_key(mode, key, text, modifiers, event_loop),
+        } => resolve_key(mode, pending, key, text, modifiers, event_loop),
         Input::ImeCommit(text) => (mode == Mode::Insert).then_some(Action::InsertText(text)),
     }
 }
 
 fn resolve_key<'a>(
     mode: Mode,
+    pending: &mut Option<PendingCommand>,
     key: Key<'_>,
     text: Option<&'a str>,
     modifiers: Modifiers,
     event_loop: &'a ActiveEventLoop,
 ) -> Option<Action<'a>> {
+    let previous = pending.take();
     match key {
         // global keybindings, agnostic of which mode you're in
         Key::Escape => Some(Action::SetMode(Mode::Normal)),
@@ -72,15 +80,9 @@ fn resolve_key<'a>(
                 _ => text.map(Action::InsertText),
             },
             Mode::Normal => match key {
-                Key::Character(key) if modifiers.all_false() => match key {
-                    "i" => Some(Action::SetMode(Mode::Insert)),
-                    "b" => Some(Action::CursorPreviousWord),
-                    ":" => Some(Action::SetMode(Mode::Status)),
-                    "l" => Some(Action::CursorRight),
-                    "h" => Some(Action::CursorLeft),
-                    "w" => Some(Action::CursorNextWord),
-                    _ => None,
-                },
+                Key::Character(key) if modifiers.all_false() => {
+                    resolve_normal_key(previous, pending, key)
+                }
                 _ => None,
             },
             Mode::Status => match key {
@@ -88,6 +90,32 @@ fn resolve_key<'a>(
                 Key::Enter => Some(Action::RunStatusCommand(event_loop)),
                 _ => text.map(Action::InsertText),
             },
+        },
+    }
+}
+
+fn resolve_normal_key(
+    previous: Option<PendingCommand>,
+    pending: &mut Option<PendingCommand>,
+    key: &str,
+) -> Option<Action<'static>> {
+    match previous {
+        Some(PendingCommand::Delete) => match key {
+            "w" => Some(Action::DeleteToNextWord),
+            _ => None,
+        },
+        None => match key {
+            "d" => {
+                *pending = Some(PendingCommand::Delete);
+                None
+            }
+            "i" => Some(Action::SetMode(Mode::Insert)),
+            "b" => Some(Action::CursorPreviousWord),
+            ":" => Some(Action::SetMode(Mode::Status)),
+            "l" => Some(Action::CursorRight),
+            "h" => Some(Action::CursorLeft),
+            "w" => Some(Action::CursorNextWord),
+            _ => None,
         },
     }
 }
