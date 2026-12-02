@@ -105,6 +105,14 @@ impl Editor {
                 Mode::Normal | Mode::Insert => false,
                 Mode::Status => self.run_status_command(event_loop),
             },
+            Action::FindNextCharacter(c) => self.find_next_character(c),
+            // Action::RunPreviousAction => {
+            //     if let Some(prev_action) = self.action_history.last() {
+            //         self.apply(*prev_action)
+            //     } else {
+            //         false
+            //     }
+            // }
         }
     }
 
@@ -141,6 +149,19 @@ impl Editor {
         self.buffer.replace_range(self.cursor..delete_until, "");
 
         true
+    }
+
+    fn find_next_character(&mut self, char: char) -> bool {
+        let seek_to = self.buffer[self.cursor + 1..]
+            .char_indices()
+            .find(|&(_, ch)| ch == char)
+            .map_or(self.cursor, |(offset, _)| offset + self.cursor + 1);
+
+        let changed = self.cursor != seek_to;
+
+        self.cursor = seek_to;
+
+        changed
     }
 
     fn move_cursor_previous_word(&mut self) -> bool {

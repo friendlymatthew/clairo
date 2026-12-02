@@ -37,6 +37,7 @@ pub enum Input<'a> {
 #[derive(Debug)]
 pub(crate) enum PendingCommand {
     Delete,
+    Find,
 }
 
 pub(crate) fn resolve_input<'a>(
@@ -100,6 +101,11 @@ fn resolve_normal_key(
     key: &str,
 ) -> Option<Action<'static>> {
     match previous {
+        Some(PendingCommand::Find) => {
+            let char = key.chars().next().expect("key can't be empty");
+
+            Some(Action::FindNextCharacter(char))
+        }
         Some(PendingCommand::Delete) => match key {
             "w" => Some(Action::DeleteToNextWord),
             _ => None,
@@ -107,6 +113,10 @@ fn resolve_normal_key(
         None => match key {
             "d" => {
                 *pending = Some(PendingCommand::Delete);
+                None
+            }
+            "f" => {
+                *pending = Some(PendingCommand::Find);
                 None
             }
             "i" => Some(Action::SetMode(Mode::Insert)),
