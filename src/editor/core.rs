@@ -105,6 +105,7 @@ impl Editor {
                 Mode::Normal | Mode::Insert => false,
                 Mode::Status => self.run_status_command(event_loop),
             },
+
             Action::FindNextCharacter(c) => self.find_next_character(c),
             // Action::RunPreviousAction => {
             //     if let Some(prev_action) = self.action_history.last() {
@@ -284,6 +285,14 @@ impl Editor {
 
     pub fn font_size(&self) -> f32 {
         self.font_size
+    }
+
+    pub fn set_font_size(&mut self, font_size: f32) {
+        if font_size <= 12.0 {
+            return;
+        }
+
+        self.font_size = font_size;
     }
 
     fn zoom_by(&mut self, delta: f32) -> bool {

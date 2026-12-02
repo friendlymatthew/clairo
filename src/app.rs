@@ -28,8 +28,14 @@ pub fn run(file_path: Option<String>) -> Result<()> {
             let mut e = Editor::default();
             e.set_file_path(path);
 
-            if let Ok(text) = fs::file::read(path) {
-                e.set_text(text);
+            match fs::file::read(path) {
+                Ok((font_size, text)) => {
+                    e.set_font_size(font_size);
+                    e.set_text(text);
+                }
+                Err(e) => {
+                    panic!("{e:?}")
+                }
             }
 
             app.editor = e;
