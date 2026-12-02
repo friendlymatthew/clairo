@@ -63,11 +63,31 @@ struct WindowState {
     renderer: Renderer,
 }
 
+#[cfg(target_os = "macos")]
+fn set_dock_icon() {
+    use objc2::ClassType;
+    use objc2_app_kit::{NSApplication, NSImage};
+    use objc2_foundation::{MainThreadMarker, NSData};
+
+    let Some(main_thread) = MainThreadMarker::new() else {
+        return;
+    };
+    let icon_data = NSData::with_bytes(include_bytes!("../packaging/macos/Clairo.icns"));
+    if let Some(icon) = NSImage::initWithData(NSImage::alloc(), &icon_data) {
+        let application = NSApplication::sharedApplication(main_thread);
+        // AppKit requires the main thread for changes to the Dock icon.
+        unsafe { application.setApplicationIconImage(Some(&icon)) };
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.window_state.is_some() {
             return;
         }
+
+        #[cfg(target_os = "macos")]
+        set_dock_icon();
 
         let title = self.editor.file_path().unwrap_or("clairo");
 
