@@ -1,26 +1,26 @@
 use winit::event_loop::ActiveEventLoop;
 
-use crate::fs;
+use crate::{editor::input::InputHandler, fs};
 
 use super::{
     action::{Action, Mode},
-    input::{Input, PendingCommand, resolve_input},
+    input::Input,
 };
 
 const DEFAULT_FONT_SIZE: f32 = 20.0;
 
 #[derive(Debug)]
 pub struct Editor {
-    buffer: String,
     cursor: usize,
-    font_size: f32,
-
-    mode: Mode,
-    pending_command: Option<PendingCommand>,
-
+    buffer: String,
     status_buffer: String,
 
+    font_size: f32,
+    mode: Mode,
+
     file_path: Option<String>,
+
+    input_handler: InputHandler,
 }
 
 impl Default for Editor {
@@ -30,9 +30,9 @@ impl Default for Editor {
             cursor: 0,
             font_size: DEFAULT_FONT_SIZE,
             mode: Mode::Normal,
-            pending_command: None,
             status_buffer: Default::default(),
             file_path: None,
+            input_handler: Default::default(),
         }
     }
 }
@@ -65,7 +65,9 @@ impl Editor {
     }
 
     pub fn handle_input(&mut self, input: Input<'_>, event_loop: &ActiveEventLoop) -> bool {
-        let Some(action) = resolve_input(self.mode, &mut self.pending_command, input, event_loop)
+        let Some(action) = self
+            .input_handler
+            .resolve_input(self.mode, input, event_loop)
         else {
             return false;
         };

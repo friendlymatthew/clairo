@@ -40,92 +40,101 @@ pub(crate) enum PendingCommand {
     Find,
 }
 
-pub(crate) fn resolve_input<'a>(
-    mode: Mode,
-    pending: &mut Option<PendingCommand>,
-    input: Input<'a>,
-    event_loop: &'a ActiveEventLoop,
-) -> Option<Action<'a>> {
-    match input {
-        Input::Key {
-            key,
-            text,
-            modifiers,
-        } => resolve_key(mode, pending, key, text, modifiers, event_loop),
-        Input::ImeCommit(text) => (mode == Mode::Insert).then_some(Action::InsertText(text)),
-    }
+#[derive(Debug, Default)]
+pub struct InputHandler {
+    pending_command: Option<PendingCommand>,
 }
 
-fn resolve_key<'a>(
-    mode: Mode,
-    pending: &mut Option<PendingCommand>,
-    key: Key<'_>,
-    text: Option<&'a str>,
-    modifiers: Modifiers,
-    event_loop: &'a ActiveEventLoop,
-) -> Option<Action<'a>> {
-    let previous = pending.take();
-    match key {
-        // global keybindings, agnostic of which mode you're in
-        Key::Escape => Some(Action::SetMode(Mode::Normal)),
-        Key::Character("+" | "=") if modifiers.command => Some(Action::ZoomBy(2.0)),
-        Key::Character("-" | "_") if modifiers.command => Some(Action::ZoomBy(-2.0)),
-        Key::Character(_) if modifiers.command => None,
-        Key::Backspace if modifiers.command => Some(Action::DeleteLine),
-        Key::Left => Some(Action::CursorLeft),
-        Key::Right => Some(Action::CursorRight),
-        key => match mode {
-            Mode::Insert => match key {
-                Key::Backspace => Some(Action::Backspace),
-                Key::Enter => Some(Action::InsertText("\n")),
-                _ => text.map(Action::InsertText),
+impl InputHandler {
+    pub fn resolve_input<'a>(
+        &mut self,
+        mode: Mode,
+        input: Input<'a>,
+        event_loop: &'a ActiveEventLoop,
+    ) -> Option<Action<'a>> {
+        match input {
+            Input::Key {
+                key,
+                text,
+                modifiers,
+            } => self.resolve_key(mode, key, text, modifiers, event_loop),
+            Input::ImeCommit(text) => (mode == Mode::Insert).then_some(Action::InsertText(text)),
+        }
+    }
+
+    fn resolve_key<'a>(
+        &mut self,
+        mode: Mode,
+        key: Key<'_>,
+        text: Option<&'a str>,
+        modifiers: Modifiers,
+        event_loop: &'a ActiveEventLoop,
+    ) -> Option<Action<'a>> {
+        let previous = self.pending_command.take();
+
+        match key {
+            // global keybindings, agnostic of which mode you're in
+            Key::Escape => Some(Action::SetMode(Mode::Normal)),
+            Key::Character("+" | "=") if modifiers.command => Some(Action::ZoomBy(2.0)),
+            Key::Character("-" | "_") if modifiers.command => Some(Action::ZoomBy(-2.0)),
+            Key::Character(_) if modifiers.command => None,
+            Key::Backspace if modifiers.command => Some(Action::DeleteLine),
+            Key::Left => Some(Action::CursorLeft),
+            Key::Right => Some(Action::CursorRight),
+            key => match mode {
+                Mode::Insert => match key {
+                    Key::Backspace => Some(Action::Backspace),
+                    Key::Enter => Some(Action::InsertText("\n")),
+                    _ => text.map(Action::InsertText),
+                },
+                Mode::Normal => match key {
+                    Key::Character(key) if modifiers.all_false() => {
+                        self.resolve_normal_key(previous, key)
+                    }
+                    _ => None,
+                },
+                Mode::Status => match key {
+                    Key::Backspace => Some(Action::Backspace),
+                    Key::Enter => Some(Action::RunStatusCommand(event_loop)),
+                    _ => text.map(Action::InsertText),
+                },
             },
-            Mode::Normal => match key {
-                Key::Character(key) if modifiers.all_false() => {
-                    resolve_normal_key(previous, pending, key)
-                }
+        }
+    }
+
+    fn resolve_normal_key(
+        &mut self,
+        previous: Option<PendingCommand>,
+        key: &str,
+    ) -> Option<Action<'static>> {
+        match previous {
+            Some(PendingCommand::Find) => {
+                let char = key.chars().next().expect("key can't be empty");
+
+                Some(Action::FindNextCharacter(char))
+            }
+            Some(PendingCommand::Delete) => match key {
+                "w" => Some(Action::DeleteToNextWord),
+                "d" => Some(Action::DeleteLine),
                 _ => None,
             },
-            Mode::Status => match key {
-                Key::Backspace => Some(Action::Backspace),
-                Key::Enter => Some(Action::RunStatusCommand(event_loop)),
-                _ => text.map(Action::InsertText),
+            None => match key {
+                "d" => {
+                    self.pending_command = Some(PendingCommand::Delete);
+                    None
+                }
+                "f" => {
+                    self.pending_command = Some(PendingCommand::Find);
+                    None
+                }
+                "i" => Some(Action::SetMode(Mode::Insert)),
+                "b" => Some(Action::CursorPreviousWord),
+                ":" => Some(Action::SetMode(Mode::Status)),
+                "l" => Some(Action::CursorRight),
+                "h" => Some(Action::CursorLeft),
+                "w" => Some(Action::CursorNextWord),
+                _ => None,
             },
-        },
-    }
-}
-
-fn resolve_normal_key(
-    previous: Option<PendingCommand>,
-    pending: &mut Option<PendingCommand>,
-    key: &str,
-) -> Option<Action<'static>> {
-    match previous {
-        Some(PendingCommand::Find) => {
-            let char = key.chars().next().expect("key can't be empty");
-
-            Some(Action::FindNextCharacter(char))
         }
-        Some(PendingCommand::Delete) => match key {
-            "w" => Some(Action::DeleteToNextWord),
-            _ => None,
-        },
-        None => match key {
-            "d" => {
-                *pending = Some(PendingCommand::Delete);
-                None
-            }
-            "f" => {
-                *pending = Some(PendingCommand::Find);
-                None
-            }
-            "i" => Some(Action::SetMode(Mode::Insert)),
-            "b" => Some(Action::CursorPreviousWord),
-            ":" => Some(Action::SetMode(Mode::Status)),
-            "l" => Some(Action::CursorRight),
-            "h" => Some(Action::CursorLeft),
-            "w" => Some(Action::CursorNextWord),
-            _ => None,
-        },
     }
 }
