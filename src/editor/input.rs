@@ -70,8 +70,6 @@ impl InputHandler {
         modifiers: Modifiers,
         event_loop: &'a ActiveEventLoop,
     ) -> Option<Action<'a>> {
-        let previous = self.pending_command.take();
-
         match key {
             // global keybindings, agnostic of which mode you're in
             Key::Escape => Some(Action::SetMode(Mode::Normal)),
@@ -88,9 +86,7 @@ impl InputHandler {
                     _ => text.map(Action::InsertText),
                 },
                 Mode::Normal => match key {
-                    Key::Character(key) if modifiers.all_false() => {
-                        self.resolve_normal_key(previous, key)
-                    }
+                    Key::Character(key) if modifiers.all_false() => self.resolve_normal_key(key),
                     _ => None,
                 },
                 Mode::Status => match key {
@@ -102,11 +98,9 @@ impl InputHandler {
         }
     }
 
-    fn resolve_normal_key(
-        &mut self,
-        previous: Option<PendingCommand>,
-        key: &str,
-    ) -> Option<Action<'static>> {
+    fn resolve_normal_key(&mut self, key: &str) -> Option<Action<'static>> {
+        let previous = self.pending_command.take();
+
         match previous {
             Some(PendingCommand::Find) => {
                 let char = key.chars().next().expect("key can't be empty");
