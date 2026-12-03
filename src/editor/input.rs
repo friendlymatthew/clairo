@@ -20,6 +20,14 @@ pub struct Modifiers {
 }
 
 impl Modifiers {
+    pub fn shortcut_key(&self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.command
+        } else {
+            self.control
+        }
+    }
+
     pub fn all_false(&self) -> bool {
         !(self.command || self.control || self.alt)
     }
@@ -77,10 +85,10 @@ impl InputHandler {
                 self.pending_command = None;
                 Some(Action::SetMode(Mode::Normal))
             }
-            Key::Character("+" | "=") if modifiers.command => Some(Action::ZoomBy(2.0)),
-            Key::Character("-" | "_") if modifiers.command => Some(Action::ZoomBy(-2.0)),
-            Key::Character(_) if modifiers.command => None,
-            Key::Backspace if modifiers.command && mode != Mode::StatusError => {
+            Key::Character("+" | "=") if modifiers.shortcut_key() => Some(Action::ZoomBy(2.0)),
+            Key::Character("-" | "_") if modifiers.shortcut_key() => Some(Action::ZoomBy(-2.0)),
+            Key::Character(_) if modifiers.shortcut_key() || modifiers.command => None,
+            Key::Backspace if modifiers.shortcut_key() && mode != Mode::StatusError => {
                 Some(Action::DeleteLine)
             }
             Key::Left => Some(Action::CursorLeft),

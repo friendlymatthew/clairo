@@ -136,8 +136,14 @@ impl ApplicationHandler for App {
                 is_synthetic: false,
                 ..
             } if event.state == ElementState::Pressed => {
+                let modifiers = EditorModifiers {
+                    command: self.modifiers.super_key(),
+                    control: self.modifiers.control_key(),
+                    alt: self.modifiers.alt_key(),
+                };
+
                 let key = match &event.logical_key {
-                    Key::Character(key) if self.modifiers.super_key() && key.as_str() == "q" => {
+                    Key::Character(key) if modifiers.shortcut_key() && key.as_str() == "q" => {
                         event_loop.exit();
                         return;
                     }
@@ -149,12 +155,6 @@ impl ApplicationHandler for App {
                     Key::Named(NamedKey::Enter) => EditorKey::Enter,
                     Key::Named(NamedKey::Shift) => return,
                     _ => EditorKey::Other,
-                };
-
-                let modifiers = EditorModifiers {
-                    command: self.modifiers.super_key(),
-                    control: self.modifiers.control_key(),
-                    alt: self.modifiers.alt_key(),
                 };
 
                 if self.editor.handle_input(
