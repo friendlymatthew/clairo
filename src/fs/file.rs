@@ -71,9 +71,12 @@ fn decode(mut remaining: &[u8]) -> Result<Document> {
     while !remaining.is_empty() {
         let offset = read_length(&mut remaining)?;
         let width = f32::from_le_bytes(read_array(&mut remaining)?);
+
         ensure!((1.0..=4096.0).contains(&width), "invalid image width");
+
         let length = read_length(&mut remaining)?;
         let data = read_section(&mut remaining, length)?;
+
         ensure!(
             (offset == 0 || text.as_bytes().get(offset - 1) == Some(&b'\n'))
                 && text
@@ -82,8 +85,10 @@ fn decode(mut remaining: &[u8]) -> Result<Document> {
                 && !images.contains_key(&offset),
             "invalid image position"
         );
+
         let mut image = PlacedImage::new(DocumentImage::decode(data.to_vec())?);
         image.width = width;
+
         images.insert(offset, image);
     }
 
