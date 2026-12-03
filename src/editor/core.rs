@@ -169,6 +169,7 @@ impl Editor {
             .collect::<Vec<_>>();
 
         match status_buffer_text.as_slice() {
+            [':', 'q'] => quit(),
             [':', 'w', 'q'] => {
                 let Some(fp) = self.file_path.as_ref() else {
                     self.status_buffer
