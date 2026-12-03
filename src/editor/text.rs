@@ -152,12 +152,27 @@ impl TextBuffer {
     }
 
     pub fn delete_line(&mut self) -> bool {
-        let start = self.as_str()[..self.cursor].rfind('\n').unwrap_or(0);
-        if start == self.cursor {
+        let Some(line_index) = self.line_index_at(self.cursor) else {
+            return false;
+        };
+
+        let line = self.line_range(line_index).expect("valid line index");
+
+        let (range, cursor) = if let Some(&next_start) = self.line_starts.get(line_index + 1) {
+            (line.start..next_start, line.start)
+        } else if line_index > 0 {
+            (line.start - 1..line.end, self.line_starts[line_index - 1])
+        } else {
+            (line, 0)
+        };
+
+        if range.is_empty() {
             return false;
         }
-        self.delete(start..self.cursor);
-        self.cursor = start;
+
+        self.delete(range);
+        self.cursor = cursor;
+
         true
     }
 
