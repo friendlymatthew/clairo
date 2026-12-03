@@ -1,4 +1,7 @@
-use std::collections::{HashMap, hash_map::Entry};
+use std::{
+    collections::{HashMap, hash_map::Entry},
+    ops::Range,
+};
 
 use crate::font::{
     Segment,
@@ -76,71 +79,147 @@ impl EditorLayout {
 const PADDING: f32 = 16.0;
 const LINE_GAP: f32 = 4.0;
 
-pub struct TextLine<'a> {
-    text: &'a str,
+pub struct DisplayLine {
+    logical_line_index: usize,
+    byte_range: Range<usize>,
     baseline_y: f32,
     top: f32,
     bottom: f32,
     cursor_column: Option<usize>,
 }
 
-pub fn layout_plain_text<'a>(
-    text: &'a str,
+pub fn layout_plain_text(
+    text: &str,
     font: &TrueTypeFontFile<'_>,
     font_size: f32,
+    wrap_width: Option<f32>,
     cursor: Option<usize>,
     cache: &mut GlyphMeshCache,
-) -> Result<Vec<TextLine<'a>>> {
+) -> Result<Vec<DisplayLine>> {
     let scale = font_size / f32::from(font.head_table.units_per_em);
     let shaper = TrueTypeFontShaper::from(font);
-    let mut line_start = 0;
     let mut top = PADDING;
+    let mut lines = Vec::new();
 
-    text.split('\n')
-        .map(|text| {
-            let mut bounds = None::<(f32, f32)>;
+    for (logical_line_index, byte_range) in display_line_ranges(text, wrap_width, |ch| {
+        f32::from(shaper.shape_char(ch).advance_width) * scale
+    }) {
+        let mut bounds = None::<(f32, f32)>;
 
-            for ch in text.chars() {
-                let id = drawable_glyph(font, shaper.shape_char(ch).glyph_id);
-                let glyph_bounds = match cache.bounds.entry(id) {
-                    Entry::Occupied(entry) => *entry.get(),
-                    Entry::Vacant(entry) => *entry.insert(outline_y_bounds(font, id)?),
-                };
-
-                if let Some((min_y, max_y)) = glyph_bounds {
-                    bounds = Some(bounds.map_or((min_y, max_y), |(min, max)| {
-                        (min.min(min_y), max.max(max_y))
-                    }));
-                }
-            }
-
-            let (min_y, max_y) = bounds.unwrap_or((
-                f32::from(font.hhea_table.descent),
-                f32::from(font.hhea_table.ascent),
-            ));
-
-            let baseline_y = top + max_y * scale;
-            let bottom = baseline_y - min_y * scale;
-            let line_end = line_start + text.len();
-
-            let cursor_column = cursor
-                .filter(|cursor| (line_start..=line_end).contains(cursor))
-                .map(|cursor| cursor - line_start);
-
-            let line = TextLine {
-                text,
-                baseline_y,
-                top,
-                bottom,
-                cursor_column,
+        for ch in text[byte_range.clone()].chars() {
+            let id = drawable_glyph(font, shaper.shape_char(ch).glyph_id);
+            let glyph_bounds = match cache.bounds.entry(id) {
+                Entry::Occupied(entry) => *entry.get(),
+                Entry::Vacant(entry) => *entry.insert(outline_y_bounds(font, id)?),
             };
 
-            top = bottom + LINE_GAP;
-            line_start = line_end + 1;
+            if let Some((min_y, max_y)) = glyph_bounds {
+                bounds = Some(bounds.map_or((min_y, max_y), |(min, max)| {
+                    (min.min(min_y), max.max(max_y))
+                }));
+            }
+        }
 
-            Ok(line)
-        })
-        .collect()
+        let (min_y, max_y) = bounds.unwrap_or((
+            f32::from(font.hhea_table.descent),
+            f32::from(font.hhea_table.ascent),
+        ));
+
+        let baseline_y = top + max_y * scale;
+        let bottom = baseline_y - min_y * scale;
+
+        lines.push(DisplayLine {
+            logical_line_index,
+            byte_range,
+            baseline_y,
+            top,
+            bottom,
+            cursor_column: None,
+        });
+
+        top = bottom + LINE_GAP;
+    }
+
+    if let Some(cursor) = cursor
+        && let Some(index) = lines
+            .partition_point(|line| line.byte_range.start <= cursor)
+            .checked_sub(1)
+    {
+        let line = &lines[index];
+        let ends_logical_line = lines
+            .get(index + 1)
+            .is_none_or(|next| next.logical_line_index != line.logical_line_index);
+
+        if line.byte_range.contains(&cursor) || (cursor == line.byte_range.end && ends_logical_line)
+        {
+            lines[index].cursor_column = Some(cursor - line.byte_range.start);
+        }
+    }
+
+    Ok(lines)
+}
+
+fn display_line_ranges(
+    text: &str,
+    wrap_width: Option<f32>,
+    advance: impl Fn(char) -> f32,
+) -> Vec<(usize, Range<usize>)> {
+    let wrap_width = wrap_width.map(|width| (width - 2.0 * PADDING).max(0.0));
+    let mut rows = Vec::new();
+    let mut logical_line_start = 0;
+
+    for (logical_line_index, logical_line) in text.split('\n').enumerate() {
+        let mut row_start = logical_line_start;
+        let logical_line_end = logical_line_start + logical_line.len();
+        let mut width = 0.0;
+        if let Some(wrap_width) = wrap_width {
+            for (offset, ch) in logical_line.char_indices() {
+                let byte_offset = logical_line_start + offset;
+                let advance = advance(ch);
+                if byte_offset > row_start && width + advance > wrap_width {
+                    rows.push((logical_line_index, row_start..byte_offset));
+                    row_start = byte_offset;
+                    width = 0.0;
+                }
+                width += advance;
+            }
+        }
+
+        rows.push((logical_line_index, row_start..logical_line_end));
+
+        logical_line_start = logical_line_end + 1;
+    }
+    rows
+}
+
+pub(super) fn display_cursor_destination(
+    text: &str,
+    cursor: usize,
+    viewport_width: f32,
+    row_delta: isize,
+    preferred_x: Option<f32>,
+    advance: impl Fn(char) -> f32,
+) -> Option<(usize, f32)> {
+    let rows = display_line_ranges(text, Some(viewport_width), &advance);
+    let current = rows
+        .partition_point(|(_, range)| range.start <= cursor)
+        .checked_sub(1)?;
+    let (_, source) = &rows[current];
+    let (_, target) = rows.get(current.checked_add_signed(row_delta)?)?;
+    let x = preferred_x.unwrap_or_else(|| text[source.start..cursor].chars().map(&advance).sum());
+
+    let mut pen_x = 0.0;
+    let mut best = target.start;
+    let mut best_distance = x.abs();
+    for (offset, ch) in text[target.clone()].char_indices() {
+        let distance = (pen_x - x).abs();
+        if distance < best_distance {
+            best = target.start + offset;
+            best_distance = distance;
+        }
+        pen_x += advance(ch);
+    }
+    Some((best, x))
 }
 
 fn drawable_glyph(font: &TrueTypeFontFile<'_>, id: u16) -> u16 {
@@ -179,7 +258,8 @@ pub struct GlyphMeshCache {
     meshes: HashMap<u16, Vec<GlyphVertex>>,
 }
 
-pub(super) fn append_status_bar(
+#[allow(clippy::too_many_arguments)]
+pub fn append_status_bar(
     vertices: &mut Vec<TextVertex>,
     text: &str,
     is_error: bool,
@@ -208,7 +288,7 @@ pub(super) fn append_status_bar(
     ));
 
     if let Some(text) = text.lines().next() {
-        let mut lines = layout_plain_text(text, font, FONT_SIZE, None, cache)?;
+        let mut lines = layout_plain_text(text, font, FONT_SIZE, None, None, cache)?;
 
         let line = &mut lines[0];
 
@@ -220,9 +300,13 @@ pub(super) fn append_status_bar(
 
         let label_start = vertices.len();
 
-        vertices.extend(mesh_layout(&lines, font, viewport, cache, FONT_SIZE)?);
+        vertices.extend(mesh_layout(text, &lines, font, viewport, cache, FONT_SIZE)?);
 
-        let font_color = if is_error { [1.0, 0.10, 0.10] } else { [0.90; 3] };
+        let font_color = if is_error {
+            [1.0, 0.10, 0.10]
+        } else {
+            [0.90; 3]
+        };
         for vertex in &mut vertices[label_start..] {
             vertex.font_color = font_color;
         }
@@ -255,7 +339,8 @@ fn rectangle(
 }
 
 pub fn mesh_layout(
-    lines: &[TextLine<'_>],
+    text: &str,
+    lines: &[DisplayLine],
     font: &TrueTypeFontFile<'_>,
     viewport: &Viewport,
     glyph_meshes: &mut GlyphMeshCache,
@@ -276,14 +361,15 @@ pub fn mesh_layout(
             continue;
         }
 
+        let text = &text[line.byte_range.clone()];
         if let Some(column) = line.cursor_column {
             let space_width = f32::from(shaper.shape_char(' ').advance_width) * scale;
 
-            let cursor_x = line.text[..column].chars().fold(PADDING, |x, ch| {
+            let cursor_x = text[..column].chars().fold(PADDING, |x, ch| {
                 x + f32::from(shaper.shape_char(ch).advance_width) * scale
             });
 
-            let width = line.text[column..]
+            let width = text[column..]
                 .chars()
                 .next()
                 .map_or(2.0 * space_width, |ch| {
@@ -300,7 +386,7 @@ pub fn mesh_layout(
 
         let mut pen_x = PADDING;
 
-        for (column, ch) in line.text.char_indices() {
+        for (column, ch) in text.char_indices() {
             let glyph = shaper.shape_char(ch);
             let mesh_id = drawable_glyph(font, glyph.glyph_id);
             let glyph_vertices = match glyph_meshes.meshes.entry(mesh_id) {
@@ -345,7 +431,7 @@ mod tests {
 
         for size in [18.0, 72.0] {
             let scale = size / f32::from(font.head_table.units_per_em);
-            let lines = layout_plain_text("g\nx", &font, size, Some(0), &mut cache)?;
+            let lines = layout_plain_text("g\nx", &font, size, None, Some(0), &mut cache)?;
             let first_ink_bottom = lines[0].baseline_y - first_min * scale;
             let second_ink_top = lines[1].baseline_y - second_max * scale;
             assert!((second_ink_top - first_ink_bottom - LINE_GAP).abs() < 0.001);

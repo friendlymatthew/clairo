@@ -164,16 +164,18 @@ impl ApplicationHandler for App {
                         modifiers,
                     },
                     event_loop,
+                    |view, delta, x| renderer.display_cursor_destination(view, delta, x),
                 ) {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
-                if self
-                    .editor
-                    .handle_input(Input::ImeCommit(&text), event_loop)
-                {
+                if self.editor.handle_input(
+                    Input::ImeCommit(&text),
+                    event_loop,
+                    |view, delta, x| renderer.display_cursor_destination(view, delta, x),
+                ) {
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }

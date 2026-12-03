@@ -5,12 +5,13 @@ use winit::{dpi::PhysicalSize, window::Window};
 
 use crate::{
     editor::EditorView,
-    font::{TrueTypeFontParser, grammar::TrueTypeFontFile},
+    font::{TrueTypeFontParser, grammar::TrueTypeFontFile, shaper::TrueTypeFontShaper},
 };
 
 use super::{
     layout::{
-        EditorLayout, GlyphMeshCache, Viewport, append_status_bar, layout_plain_text, mesh_layout,
+        EditorLayout, GlyphMeshCache, Viewport, append_status_bar, display_cursor_destination,
+        layout_plain_text, mesh_layout,
     },
     text::TextRenderer,
 };
@@ -88,6 +89,25 @@ impl Renderer {
         })
     }
 
+    pub(crate) fn display_cursor_destination(
+        &self,
+        view: EditorView<'_>,
+        row_delta: isize,
+        preferred_x: Option<f32>,
+    ) -> Option<(usize, f32)> {
+        let viewport = Viewport::new(self.window.inner_size(), self.window.scale_factor());
+        let shaper = TrueTypeFontShaper::from(&self.font);
+        let scale = view.font_size / f32::from(self.font.head_table.units_per_em);
+        display_cursor_destination(
+            view.text,
+            view.cursor,
+            viewport.width,
+            row_delta,
+            preferred_x,
+            |ch| f32::from(shaper.shape_char(ch).advance_width) * scale,
+        )
+    }
+
     fn update(
         &mut self,
         view: EditorView<'_>,
@@ -101,11 +121,13 @@ impl Renderer {
             view.text,
             &self.font,
             view.font_size,
+            Some(viewport.width),
             Some(view.cursor),
             &mut self.glyph_meshes,
         )?;
 
         let mut vertices = mesh_layout(
+            view.text,
             &lines,
             &self.font,
             &viewport,

@@ -38,6 +38,7 @@ pub enum Input<'a> {
 pub(crate) enum PendingCommand {
     Delete,
     Find,
+    Go,
 }
 
 #[derive(Debug, Default)]
@@ -72,7 +73,10 @@ impl InputHandler {
     ) -> Option<Action<'a>> {
         match key {
             // global keybindings, agnostic of which mode you're in
-            Key::Escape => Some(Action::SetMode(Mode::Normal)),
+            Key::Escape => {
+                self.pending_command = None;
+                Some(Action::SetMode(Mode::Normal))
+            }
             Key::Character("+" | "=") if modifiers.command => Some(Action::ZoomBy(2.0)),
             Key::Character("-" | "_") if modifiers.command => Some(Action::ZoomBy(-2.0)),
             Key::Character(_) if modifiers.command => None,
@@ -124,7 +128,16 @@ impl InputHandler {
                 "d" => Some(Action::DeleteLine),
                 _ => None,
             },
+            Some(PendingCommand::Go) => match key {
+                "j" => Some(Action::MoveDisplayCursor(1)),
+                "k" => Some(Action::MoveDisplayCursor(-1)),
+                _ => None,
+            },
             None => match key {
+                "g" => {
+                    self.pending_command = Some(PendingCommand::Go);
+                    None
+                }
                 "d" => {
                     self.pending_command = Some(PendingCommand::Delete);
                     None
@@ -138,6 +151,8 @@ impl InputHandler {
                 ":" => Some(Action::SetMode(Mode::Status)),
                 "l" => Some(Action::CursorRight),
                 "h" => Some(Action::CursorLeft),
+                "j" => Some(Action::CursorDown),
+                "k" => Some(Action::CursorUp),
                 "w" => Some(Action::CursorNextWord),
                 _ => None,
             },

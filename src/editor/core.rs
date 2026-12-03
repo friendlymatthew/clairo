@@ -1,8 +1,9 @@
-use std::time::Duration;
-
 use winit::event_loop::ActiveEventLoop;
 
-use crate::{editor::input::InputHandler, fs};
+use crate::{
+    editor::{input::InputHandler, text::TextBuffer},
+    fs,
+};
 
 use super::{
     action::{Action, Mode},
@@ -13,8 +14,7 @@ const DEFAULT_FONT_SIZE: f32 = 20.0;
 
 #[derive(Debug)]
 pub struct Editor {
-    cursor: usize,
-    buffer: String,
+    buffer: TextBuffer,
     status_buffer: String,
 
     font_size: f32,
@@ -28,8 +28,7 @@ pub struct Editor {
 impl Default for Editor {
     fn default() -> Self {
         Self {
-            buffer: Default::default(),
-            cursor: 0,
+            buffer: TextBuffer::new(),
             font_size: DEFAULT_FONT_SIZE,
             mode: Mode::Normal,
             status_buffer: Default::default(),
@@ -67,7 +66,12 @@ impl Editor {
         self.file_path = Some(file_path.to_string());
     }
 
-    pub fn handle_input(&mut self, input: Input<'_>, event_loop: &ActiveEventLoop) -> bool {
+    pub(crate) fn handle_input(
+        &mut self,
+        input: Input<'_>,
+        event_loop: &ActiveEventLoop,
+        display_destination: impl FnOnce(EditorView<'_>, isize, Option<f32>) -> Option<(usize, f32)>,
+    ) -> bool {
         let Some(action) = self
             .input_handler
             .resolve_input(self.mode, input, event_loop)
@@ -75,43 +79,47 @@ impl Editor {
             return false;
         };
 
-        self.apply(action)
-    }
+        if !matches!(action, Action::MoveDisplayCursor(_)) {
+            self.buffer
+                .reset_columns(matches!(action, Action::CursorDown | Action::CursorUp));
+        }
 
-    pub fn text(&self) -> &str {
-        &self.buffer
-    }
-
-    pub(crate) fn set_text(&mut self, text: String) {
-        self.buffer = text;
-    }
-
-    fn apply(&mut self, action: Action<'_>) -> bool {
         match action {
             Action::SetMode(mode) => self.set_mode(mode),
-            Action::DeleteLine => self.delete_line(),
-            Action::DeleteToNextWord => self.delete_to_next_word(),
+            Action::DeleteLine => self.buffer.delete_line(),
+            Action::DeleteToNextWord => self.buffer.delete_to_next_word(),
             Action::ZoomBy(delta) => self.zoom_by(delta),
-            Action::CursorLeft => self.move_cursor_left(),
-            Action::CursorRight => self.move_cursor_right(),
+            Action::CursorLeft => self.buffer.move_cursor_left(),
+            Action::CursorRight => self.buffer.move_cursor_right(),
+            Action::CursorDown => self.buffer.move_cursor_vertically(1),
+            Action::CursorUp => self.buffer.move_cursor_vertically(-1),
+            Action::MoveDisplayCursor(row_delta) => {
+                let Some((cursor, x)) =
+                    display_destination(self.view(), row_delta, self.buffer.preferred_display_x())
+                else {
+                    return false;
+                };
+                self.buffer.move_display_cursor(cursor, x);
+                true
+            }
             Action::InsertText(text) => match self.mode {
                 Mode::Normal | Mode::StatusError => false,
-                Mode::Insert => self.insert_text(text),
+                Mode::Insert => self.buffer.insert_text(text),
                 Mode::Status => self.insert_status_text(text),
             },
             Action::Backspace => match self.mode {
                 Mode::Normal | Mode::StatusError => false,
-                Mode::Insert => self.backspace(),
+                Mode::Insert => self.buffer.backspace(),
                 Mode::Status => self.backspace_status(),
             },
-            Action::CursorPreviousWord => self.move_cursor_previous_word(),
-            Action::CursorNextWord => self.move_cursor_next_word(),
+            Action::CursorPreviousWord => self.buffer.move_cursor_previous_word(),
+            Action::CursorNextWord => self.buffer.move_cursor_next_word(),
             Action::RunStatusCommand(event_loop) => match self.mode {
                 Mode::Normal | Mode::Insert | Mode::StatusError => false,
                 Mode::Status => self.run_status_command(|| event_loop.exit()),
             },
 
-            Action::FindNextCharacter(c) => self.find_next_character(c),
+            Action::FindNextCharacter(c) => self.buffer.find_next_character(c),
             // Action::RunPreviousAction => {
             //     if let Some(prev_action) = self.action_history.last() {
             //         self.apply(*prev_action)
@@ -122,64 +130,12 @@ impl Editor {
         }
     }
 
-    fn next_word_position(&self, end: usize) -> usize {
-        self.buffer[self.cursor..end]
-            .char_indices()
-            .skip_while(|&(_, ch)| !ch.is_whitespace())
-            .find(|&(_, ch)| !ch.is_whitespace())
-            .map_or(end, |(offset, _)| self.cursor + offset)
+    pub fn text(&self) -> &str {
+        self.buffer.as_str()
     }
 
-    fn move_cursor_next_word(&mut self) -> bool {
-        let next = self.next_word_position(self.buffer.len());
-        let changed = self.cursor != next;
-        self.cursor = next;
-        changed
-    }
-
-    fn delete_to_next_word(&mut self) -> bool {
-        let line_end = self.cursor
-            + self.buffer[self.cursor..]
-                .lines()
-                .next()
-                .map_or(0, str::len);
-
-        let delete_until = self.next_word_position(line_end);
-        if delete_until == self.cursor {
-            return false;
-        }
-
-        self.buffer.replace_range(self.cursor..delete_until, "");
-
-        true
-    }
-
-    fn find_next_character(&mut self, char: char) -> bool {
-        let Some((seek_to, _)) = self.buffer[self.cursor..]
-            .char_indices()
-            .skip(1)
-            .find(|&(_, ch)| ch == char)
-        else {
-            return false;
-        };
-
-        self.cursor = seek_to;
-        true
-    }
-
-    fn move_cursor_previous_word(&mut self) -> bool {
-        let start = self.buffer[..self.cursor]
-            .char_indices()
-            .rev()
-            .skip_while(|&(_, ch)| ch.is_whitespace())
-            .take_while(|&(_, ch)| !ch.is_whitespace())
-            .last()
-            .map_or(0, |(pos, _)| pos);
-
-        let changed = start != self.cursor;
-        self.cursor = start;
-
-        changed
+    pub(crate) fn set_text(&mut self, text: String) {
+        self.buffer = TextBuffer::from(text);
     }
 
     fn insert_status_text(&mut self, text: &str) -> bool {
@@ -193,63 +149,12 @@ impl Editor {
         true
     }
 
-    fn insert_text(&mut self, text: &str) -> bool {
-        if text.is_empty() {
-            return false;
-        }
-
-        self.buffer.insert_str(self.cursor, text);
-
-        self.cursor += text.len();
-
-        true
-    }
-
-    fn delete_line(&mut self) -> bool {
-        let start = self.buffer[..self.cursor].rfind('\n').unwrap_or(0);
-        if start == self.cursor {
-            return false;
-        }
-        self.buffer.drain(start..self.cursor);
-        self.cursor = start;
-        true
-    }
-
-    fn backspace(&mut self) -> bool {
-        let Some((start, _)) = self.buffer[..self.cursor].char_indices().next_back() else {
-            return false;
-        };
-
-        self.buffer.remove(start);
-        self.cursor = start;
-        true
-    }
-
     fn backspace_status(&mut self) -> bool {
         let Some((start, _)) = self.status_buffer.char_indices().next_back() else {
             return false;
         };
 
         self.status_buffer.remove(start);
-
-        true
-    }
-
-    fn move_cursor_left(&mut self) -> bool {
-        let Some((position, _)) = self.buffer[..self.cursor].char_indices().next_back() else {
-            return false;
-        };
-        self.cursor = position;
-
-        true
-    }
-
-    fn move_cursor_right(&mut self) -> bool {
-        let Some(ch) = self.buffer[self.cursor..].chars().next() else {
-            return false;
-        };
-
-        self.cursor += ch.len_utf8();
 
         true
     }
@@ -317,7 +222,7 @@ impl Editor {
         EditorView {
             text: self.text(),
             font_size: self.font_size(),
-            cursor: self.cursor,
+            cursor: self.buffer.cursor(),
             status_is_error: self.mode == Mode::StatusError,
             status_text: match self.mode {
                 Mode::Normal => "normal",
@@ -342,15 +247,16 @@ pub struct EditorView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn edits_report_when_text_changes() {
         let mut editor = Editor::default();
-        assert!(!editor.insert_text(""));
-        assert!(!editor.backspace());
+        assert!(!editor.buffer.insert_text(""));
+        assert!(!editor.buffer.backspace());
 
-        assert!(editor.insert_text("a\né"));
+        assert!(editor.buffer.insert_text("a\né"));
         assert_eq!(editor.text(), "a\né");
-        assert!(editor.backspace());
+        assert!(editor.buffer.backspace());
         assert_eq!(editor.text(), "a\n");
     }
 }
