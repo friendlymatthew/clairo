@@ -1,4 +1,8 @@
-use std::ops::Range;
+use std::{collections::BTreeMap, ops::Range};
+
+use super::image::PlacedImage;
+
+pub(crate) const IMAGE_MARKER: &str = "\u{fffc}";
 
 // holds the logical representation of text
 #[derive(Debug)]
@@ -6,6 +10,7 @@ pub struct TextBuffer {
     text: String,
     line_starts: Vec<usize>,
     cursor: usize,
+    pub images: BTreeMap<usize, PlacedImage>,
     preferred_column: Option<usize>,
     preferred_display_x: Option<f32>,
 }
@@ -13,6 +18,34 @@ pub struct TextBuffer {
 impl TextBuffer {
     pub fn new() -> Self {
         Self::from(String::new())
+    }
+
+    pub fn from_document(text: String, mut images: BTreeMap<usize, PlacedImage>) -> Self {
+        if !text.contains(IMAGE_MARKER) {
+            return Self::from(text);
+        }
+
+        let mut clean_text = String::with_capacity(text.len());
+        let mut clean_images = BTreeMap::new();
+        let mut start = 0;
+
+        for (offset, marker) in text.match_indices(IMAGE_MARKER) {
+            clean_text.push_str(&text[start..offset]);
+
+            if let Some(image) = images.remove(&offset) {
+                clean_images.insert(clean_text.len(), image);
+                clean_text.push_str(marker);
+            }
+
+            start = offset + marker.len();
+        }
+
+        clean_text.push_str(&text[start..]);
+
+        let mut buffer = Self::from(clean_text);
+        buffer.images = clean_images;
+
+        buffer
     }
 
     pub fn line_range(&self, line_index: usize) -> Option<Range<usize>> {
@@ -42,12 +75,29 @@ impl TextBuffer {
     }
 
     fn insert(&mut self, byte_offset: usize, text: &str) {
+        let shifted = self.images.split_off(&byte_offset);
+        self.images.extend(
+            shifted
+                .into_iter()
+                .map(|(offset, image)| (offset + text.len(), image)),
+        );
         self.text.insert_str(byte_offset, text);
         self.rebuild_line_starts();
     }
 
     fn delete(&mut self, byte_range: Range<usize>) {
+        let shifted = self.images.split_off(&byte_range.end);
+
+        self.images.split_off(&byte_range.start);
+
+        self.images.extend(
+            shifted
+                .into_iter()
+                .map(|(offset, image)| (offset - byte_range.len(), image)),
+        );
+
         self.text.replace_range(byte_range, "");
+
         self.rebuild_line_starts();
     }
 
@@ -95,6 +145,10 @@ impl TextBuffer {
     }
 
     pub fn delete_to_next_word(&mut self) -> bool {
+        if self.delete_image() {
+            return true;
+        }
+
         let line_end = self.cursor
             + self.as_str()[self.cursor..]
                 .lines()
@@ -139,11 +193,42 @@ impl TextBuffer {
         changed
     }
 
+    pub fn insert_image(&mut self, mut offset: usize, image: PlacedImage) {
+        if offset > 0 && self.text.as_bytes()[offset - 1] != b'\n' {
+            self.insert(offset, "\n");
+            offset += 1;
+        }
+        self.insert(offset, &format!("{IMAGE_MARKER}\n"));
+        self.images.insert(offset, image);
+        self.cursor = offset + IMAGE_MARKER.len() + 1;
+        self.reset_columns(false);
+    }
+
+    fn cursor_image_line(&self) -> Option<Range<usize>> {
+        let range = self.line_range(self.line_index_at(self.cursor)?)?;
+        self.images.contains_key(&range.start).then_some(range)
+    }
+
+    pub fn selected_image_mut(&mut self) -> Option<&mut PlacedImage> {
+        let line = self.cursor_image_line()?;
+        self.images.get_mut(&line.start)
+    }
+
+    pub fn delete_image(&mut self) -> bool {
+        self.cursor_image_line().is_some() && self.delete_line()
+    }
+
     pub fn insert_text(&mut self, text: &str) -> bool {
+        if text.contains(IMAGE_MARKER) {
+            return self.insert_text(&text.replace(IMAGE_MARKER, ""));
+        }
         if text.is_empty() {
             return false;
         }
 
+        if let Some(image) = self.cursor_image_line() {
+            self.cursor = image.end + 1;
+        }
         self.insert(self.cursor, text);
 
         self.cursor += text.len();
@@ -161,7 +246,13 @@ impl TextBuffer {
         let (range, cursor) = if let Some(&next_start) = self.line_starts.get(line_index + 1) {
             (line.start..next_start, line.start)
         } else if line_index > 0 {
-            (line.start - 1..line.end, self.line_starts[line_index - 1])
+            let previous = self.line_starts[line_index - 1];
+
+            if self.images.contains_key(&previous) {
+                (line.clone(), line.start)
+            } else {
+                (line.start - 1..line.end, previous)
+            }
         } else {
             (line, 0)
         };
@@ -177,6 +268,22 @@ impl TextBuffer {
     }
 
     pub fn backspace(&mut self) -> bool {
+        if self.delete_image() {
+            return true;
+        }
+
+        if self.cursor > 0
+            && self.text.as_bytes()[self.cursor - 1] == b'\n'
+            && let Some(line) = self
+                .line_index_at(self.cursor - 1)
+                .and_then(|index| self.line_range(index))
+            && self.images.contains_key(&line.start)
+        {
+            self.delete(line.start..self.cursor);
+            self.cursor = line.start;
+            return true;
+        }
+
         let Some((start, _)) = self.as_str()[..self.cursor].char_indices().next_back() else {
             return false;
         };
@@ -244,6 +351,7 @@ impl From<String> for TextBuffer {
             text,
             line_starts: Vec::new(),
             cursor: 0,
+            images: BTreeMap::new(),
             preferred_column: None,
             preferred_display_x: None,
         };

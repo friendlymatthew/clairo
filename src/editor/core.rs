@@ -1,7 +1,10 @@
+use std::collections::BTreeMap;
+
+use super::image::{DocumentImage, PlacedImage};
 use winit::event_loop::ActiveEventLoop;
 
 use crate::{
-    editor::{action::Mode::StatusError, input::InputHandler, text::TextBuffer},
+    editor::{input::InputHandler, text::TextBuffer},
     fs,
 };
 
@@ -86,6 +89,7 @@ impl Editor {
 
         match action {
             Action::SetMode(mode) => self.set_mode(mode),
+            Action::DeleteImage => self.buffer.delete_image(),
             Action::DeleteLine => self.buffer.delete_line(),
             Action::DeleteToNextWord => self.buffer.delete_to_next_word(),
             Action::ZoomBy(delta) => self.zoom_by(delta),
@@ -103,19 +107,19 @@ impl Editor {
                 true
             }
             Action::InsertText(text) => match self.mode {
-                Mode::Normal | Mode::StatusError => false,
+                Mode::Normal | Mode::StatusError | Mode::StatusSuccess => false,
                 Mode::Insert => self.buffer.insert_text(text),
                 Mode::Status => self.insert_status_text(text),
             },
             Action::Backspace => match self.mode {
-                Mode::Normal | Mode::StatusError => false,
+                Mode::Normal | Mode::StatusError | Mode::StatusSuccess => false,
                 Mode::Insert => self.buffer.backspace(),
                 Mode::Status => self.backspace_status(),
             },
             Action::CursorPreviousWord => self.buffer.move_cursor_previous_word(),
             Action::CursorNextWord => self.buffer.move_cursor_next_word(),
             Action::RunStatusCommand(event_loop) => match self.mode {
-                Mode::Normal | Mode::Insert | Mode::StatusError => false,
+                Mode::Normal | Mode::Insert | Mode::StatusError | Mode::StatusSuccess => false,
                 Mode::Status => self.run_status_command(|| event_loop.exit()),
             },
 
@@ -134,8 +138,30 @@ impl Editor {
         self.buffer.as_str()
     }
 
-    pub(crate) fn set_text(&mut self, text: String) {
-        self.buffer = TextBuffer::from(text);
+    pub(crate) fn set_document(&mut self, document: fs::file::Document) {
+        self.set_font_size(document.font_size);
+        self.buffer = TextBuffer::from_document(document.text, document.images);
+    }
+
+    pub(crate) fn insert_image(&mut self, offset: usize, image: DocumentImage) {
+        self.input_handler = InputHandler::default();
+        self.set_mode(Mode::Normal);
+        self.buffer.insert_image(offset, PlacedImage::new(image));
+    }
+
+    pub(crate) fn select_image(&mut self, offset: usize) {
+        self.buffer.move_display_cursor(offset, 0.0);
+        self.buffer.reset_columns(false);
+    }
+
+    pub(crate) fn report_error(&mut self, message: String) {
+        self.set_mode(Mode::StatusError);
+        self.status_buffer = message;
+    }
+
+    pub(crate) fn report_success(&mut self, message: String) {
+        self.set_mode(Mode::StatusSuccess);
+        self.status_buffer = message;
     }
 
     fn insert_status_text(&mut self, text: &str) -> bool {
@@ -172,18 +198,12 @@ impl Editor {
             [':', 'q'] => quit(),
             [':', 'w', 'q'] => {
                 let Some(fp) = self.file_path.as_ref() else {
-                    self.status_buffer
-                        .push_str("No file path set. Use :w <path>.");
-
-                    self.mode = Mode::StatusError;
-
+                    self.report_error("No file path set. Use :w <path>".to_string());
                     return true;
                 };
 
                 if let Err(e) = fs::file::write(fp, self.view()) {
-                    self.status_buffer.push_str(&format!("{:?}", e));
-                    self.mode = StatusError;
-
+                    self.report_error(format!("{:?}", e));
                     return true;
                 }
 
@@ -193,9 +213,13 @@ impl Editor {
                 let fp = fp.iter().collect::<String>();
 
                 if let Err(e) = fs::file::write(&fp, self.view()) {
-                    self.status_buffer.push_str(&format!("{:?}", e));
-                    self.mode = StatusError;
+                    self.report_error(format!("{:?}", e));
+
+                    return true;
                 }
+
+                self.file_path = Some(fp.to_string());
+                self.report_success(format!("Saved document to {:?}", fp));
 
                 return true;
             }
@@ -224,6 +248,12 @@ impl Editor {
     }
 
     fn zoom_by(&mut self, delta: f32) -> bool {
+        if matches!(self.mode, Mode::Normal | Mode::Insert)
+            && let Some(image) = self.buffer.selected_image_mut()
+        {
+            return image.resize(delta);
+        }
+
         let new_size = (self.font_size + delta).clamp(8.0, 690.0);
         self.font_size = new_size;
 
@@ -233,14 +263,32 @@ impl Editor {
     pub fn view(&self) -> EditorView<'_> {
         EditorView {
             text: self.text(),
+            images: &self.buffer.images,
             font_size: self.font_size(),
             cursor: self.buffer.cursor(),
-            status_is_error: self.mode == Mode::StatusError,
+            status_state: self.mode.into(),
             status_text: match self.mode {
                 Mode::Normal => "normal",
                 Mode::Insert => "insert",
-                Mode::Status | Mode::StatusError => &self.status_buffer,
+                Mode::Status | Mode::StatusError | Mode::StatusSuccess => &self.status_buffer,
             },
+        }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum StatusState {
+    Normal,
+    Success,
+    Error,
+}
+
+impl From<Mode> for StatusState {
+    fn from(value: Mode) -> Self {
+        match value {
+            Mode::Normal | Mode::Insert | Mode::Status => Self::Normal,
+            Mode::StatusError => Self::Error,
+            Mode::StatusSuccess => Self::Success,
         }
     }
 }
@@ -250,9 +298,10 @@ impl Editor {
 #[derive(Debug)]
 pub struct EditorView<'a> {
     pub text: &'a str,
+    pub(crate) images: &'a BTreeMap<usize, PlacedImage>,
     pub font_size: f32,
     pub cursor: usize,
-    pub status_is_error: bool,
+    pub status_state: StatusState,
     pub status_text: &'a str,
 }
 

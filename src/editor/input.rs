@@ -6,6 +6,9 @@ pub enum Key<'a> {
     Character(&'a str),
     Escape,
     Backspace,
+    Delete,
+    Up,
+    Down,
     Left,
     Right,
     Enter,
@@ -91,6 +94,9 @@ impl InputHandler {
             Key::Backspace if modifiers.shortcut_key() && mode != Mode::StatusError => {
                 Some(Action::DeleteLine)
             }
+            Key::Delete if matches!(mode, Mode::Normal | Mode::Insert) => Some(Action::DeleteImage),
+            Key::Up => Some(Action::MoveDisplayCursor(-1)),
+            Key::Down => Some(Action::MoveDisplayCursor(1)),
             Key::Left => Some(Action::CursorLeft),
             Key::Right => Some(Action::CursorRight),
             key => match mode {
@@ -108,7 +114,7 @@ impl InputHandler {
                     Key::Enter => Some(Action::RunStatusCommand(event_loop)),
                     _ => text.map(Action::InsertText),
                 },
-                Mode::StatusError => match key {
+                Mode::StatusError | Mode::StatusSuccess => match key {
                     Key::Character(":") if modifiers.all_false() => {
                         Some(Action::SetMode(Mode::Status))
                     }

@@ -3,7 +3,8 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
+    dpi::LogicalPosition,
+    event::{ElementState, Ime, MouseButton, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
@@ -12,6 +13,7 @@ use winit::{
 use crate::{
     editor::{
         Editor,
+        image::DocumentImage,
         input::{Input, Key as EditorKey, Modifiers as EditorModifiers},
     },
     fs::{self},
@@ -29,10 +31,7 @@ pub fn run(file_path: Option<String>) -> Result<()> {
             e.set_file_path(path);
 
             match fs::file::read(path) {
-                Ok((font_size, text)) => {
-                    e.set_font_size(font_size);
-                    e.set_text(text);
-                }
+                Ok(document) => e.set_document(document),
                 Err(e) => {
                     panic!("{e:?}")
                 }
@@ -56,6 +55,7 @@ struct App {
     error: Option<anyhow::Error>,
 
     modifiers: ModifiersState,
+    pointer: Option<LogicalPosition<f32>>,
 }
 
 struct WindowState {
@@ -131,6 +131,47 @@ impl ApplicationHandler for App {
 
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CursorMoved { position, .. } => {
+                self.pointer = Some(position.to_logical(window.scale_factor()));
+            }
+            WindowEvent::CursorLeft { .. } => self.pointer = None,
+            WindowEvent::DroppedFile(path) => {
+                let image = std::fs::read(&path)
+                    .context("could not read file")
+                    .and_then(DocumentImage::decode);
+                match image {
+                    Ok(image) => {
+                        let position = if self.is_layout_dirty {
+                            None
+                        } else {
+                            drop_position(window, self.pointer)
+                        };
+
+                        let offset = renderer
+                            .image_drop_offset(self.editor.view(), position.map(|point| point.y));
+
+                        self.editor.insert_image(offset, image);
+                    }
+                    Err(error) => self
+                        .editor
+                        .report_error(format!("Could not open {}: {error}", path.display())),
+                }
+                self.is_layout_dirty = true;
+                window.request_redraw();
+            }
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Left,
+                ..
+            } if !self.is_layout_dirty => {
+                if let Some(pointer) = self.pointer
+                    && let Some(offset) = renderer.image_at(pointer.x, pointer.y)
+                {
+                    self.editor.select_image(offset);
+                    self.is_layout_dirty = true;
+                    window.request_redraw();
+                }
+            }
             WindowEvent::KeyboardInput {
                 event,
                 is_synthetic: false,
@@ -150,6 +191,9 @@ impl ApplicationHandler for App {
                     Key::Character(key) => EditorKey::Character(key.as_str()),
                     Key::Named(NamedKey::Escape) => EditorKey::Escape,
                     Key::Named(NamedKey::Backspace) => EditorKey::Backspace,
+                    Key::Named(NamedKey::Delete) => EditorKey::Delete,
+                    Key::Named(NamedKey::ArrowUp) => EditorKey::Up,
+                    Key::Named(NamedKey::ArrowDown) => EditorKey::Down,
                     Key::Named(NamedKey::ArrowLeft) => EditorKey::Left,
                     Key::Named(NamedKey::ArrowRight) => EditorKey::Right,
                     Key::Named(NamedKey::Enter) => EditorKey::Enter,
@@ -230,4 +274,45 @@ impl ApplicationHandler for App {
             _ => {}
         }
     }
+}
+
+#[cfg(target_os = "macos")]
+fn drop_position(
+    window: &Window,
+    fallback: Option<LogicalPosition<f32>>,
+) -> Option<LogicalPosition<f32>> {
+    use objc2_app_kit::NSView;
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+
+    // Winit's file-drop event has no coordinates and AppKit handles the drag.
+    let handle = window.window_handle().ok()?;
+    let RawWindowHandle::AppKit(handle) = handle.as_raw() else {
+        return fallback;
+    };
+    // The borrowed handle keeps the winit view valid on the main thread.
+    let view = unsafe { &*handle.ns_view.as_ptr().cast::<NSView>() };
+    let Some(native_window) = view.window() else {
+        return fallback;
+    };
+    let position = view.convertPoint_fromView(
+        unsafe { native_window.mouseLocationOutsideOfEventStream() },
+        None,
+    );
+    let bounds = view.bounds();
+    let x = position.x - bounds.origin.x;
+    let y = position.y - bounds.origin.y;
+    let y = if view.isFlipped() {
+        y
+    } else {
+        bounds.size.height - y
+    };
+    Some(LogicalPosition::new(x as f32, y as f32))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn drop_position(
+    _window: &Window,
+    position: Option<LogicalPosition<f32>>,
+) -> Option<LogicalPosition<f32>> {
+    position
 }

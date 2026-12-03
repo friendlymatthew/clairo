@@ -6,6 +6,7 @@ pub enum Mode {
     Insert,
     Status,
     StatusError,
+    StatusSuccess,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -17,6 +18,7 @@ pub enum Action<'a> {
     CursorUp,
     MoveDisplayCursor(isize),
     DeleteLine,
+    DeleteImage,
     DeleteToNextWord,
     FindNextCharacter(char),
     ZoomBy(f32),

@@ -9,6 +9,7 @@ use crate::{
 };
 
 use super::{
+    image::ImageRenderer,
     layout::{
         DisplayLine, EditorLayout, GlyphMeshCache, Viewport, append_status_bar,
         display_cursor_destination, layout_plain_text, mesh_layout, scroll_offset, visible_lines,
@@ -24,6 +25,7 @@ pub struct Renderer {
     config: wgpu::SurfaceConfiguration,
     font: TrueTypeFontFile<'static>,
     text: TextRenderer,
+    images: ImageRenderer,
     glyph_meshes: GlyphMeshCache,
     lines: Vec<DisplayLine>,
     scroll_y: f32,
@@ -75,6 +77,8 @@ impl Renderer {
         };
 
         let text = TextRenderer::new(&device, config.format, samples)?;
+        let images = ImageRenderer::new(&device, config.format);
+
         eprintln!("Text renderer setup took {:?}", started.elapsed());
 
         Ok(Self {
@@ -85,6 +89,7 @@ impl Renderer {
             config,
             font,
             text,
+            images,
             glyph_meshes: GlyphMeshCache::default(),
             lines: Vec::new(),
             scroll_y: 0.0,
@@ -109,7 +114,52 @@ impl Renderer {
             row_delta,
             preferred_x,
             |ch| f32::from(shaper.shape_char(ch).advance_width) * scale,
+            |offset| view.images.contains_key(&offset),
         )
+    }
+
+    pub(crate) fn image_drop_offset(&self, view: EditorView<'_>, y: Option<f32>) -> usize {
+        let Some(y) = y.filter(|_| !self.lines.is_empty()) else {
+            return view.text[..view.cursor]
+                .rfind('\n')
+                .map_or(0, |offset| offset + 1);
+        };
+
+        let y = y + self.scroll_y;
+        let index = self.lines.partition_point(|line| line.bottom <= y);
+
+        let Some(line) = self.lines.get(index) else {
+            return view.text.len();
+        };
+
+        let offset = line.byte_range.start;
+
+        if y < (line.top + line.bottom) / 2.0 {
+            view.text[..offset]
+                .rfind('\n')
+                .map_or(0, |offset| offset + 1)
+        } else {
+            view.text[offset..]
+                .find('\n')
+                .map_or(view.text.len(), |end| offset + end + 1)
+        }
+    }
+
+    pub(crate) fn image_at(&self, x: f32, y: f32) -> Option<usize> {
+        let size = self.window.inner_size();
+        let scale = self.window.scale_factor();
+        let layout = EditorLayout::new(size, scale);
+
+        if y < 0.0 || f64::from(y) * scale >= f64::from(layout.editor.height) {
+            return None;
+        }
+
+        let y = y + self.scroll_y;
+        let index = self.lines.partition_point(|line| line.bottom <= y);
+        let line = self.lines.get(index)?;
+        let [left, right] = line.image_edges()?;
+
+        (line.top <= y && (left..=right).contains(&x)).then_some(line.byte_range.start)
     }
 
     pub fn scroll_by(&mut self, delta: f32) {
@@ -139,6 +189,12 @@ impl Renderer {
                 Some(viewport.width),
                 Some(view.cursor),
                 &mut self.glyph_meshes,
+                |offset| {
+                    view.images.get(&offset).map(|image| {
+                        let (width, height) = image.asset.pixels.dimensions();
+                        (width, height, image.width)
+                    })
+                },
             )?;
         }
 
@@ -155,9 +211,18 @@ impl Renderer {
             std::mem::take(&mut self.reveal_cursor),
         );
 
+        let visible = visible_lines(&self.lines, self.scroll_y, editor_height);
+        self.images.update(
+            &self.device,
+            &self.queue,
+            &view,
+            visible,
+            &viewport,
+            self.scroll_y,
+        );
         let mut vertices = mesh_layout(
             view.text,
-            visible_lines(&self.lines, self.scroll_y, editor_height),
+            visible,
             &self.font,
             &viewport,
             &mut self.glyph_meshes,
@@ -170,7 +235,7 @@ impl Renderer {
         append_status_bar(
             &mut vertices,
             view.status_text,
-            view.status_is_error,
+            view.status_state,
             &self.font,
             &viewport,
             &layout.status_bar,
@@ -219,6 +284,7 @@ impl Renderer {
         let mut encoder = self.device.create_command_encoder(&Default::default());
 
         self.text.render(&self.device, &mut encoder, &view, &layout);
+        self.images.render(&mut encoder, &view, &layout.editor);
 
         self.queue.submit([encoder.finish()]);
         self.window.pre_present_notify();
