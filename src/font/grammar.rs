@@ -222,13 +222,29 @@ impl CMapFormat4 {
             return 0;
         }
 
-        let id_range_offset = self.id_range_offset[i];
+        let id_range_offset = usize::from(self.id_range_offset[i]);
+        let delta = self.id_deltas[i];
 
         if id_range_offset == 0 {
-            return ((self.id_deltas[i] as u32 + char_code as u32) & 0xFFFF) as usize;
+            return usize::from(char_code.wrapping_add(delta));
         }
 
-        (id_range_offset + id_range_offset / 2 + (char_code - start_code)) as usize
+        if !id_range_offset.is_multiple_of(2) {
+            return 0;
+        }
+
+        let word_index = i + id_range_offset / 2 + usize::from(char_code - start_code);
+        let glyph_id = word_index
+            .checked_sub(self.id_range_offset.len())
+            .and_then(|index| self.glyph_index_array.get(index))
+            .copied()
+            .unwrap_or(0);
+
+        if glyph_id == 0 {
+            return 0;
+        }
+
+        usize::from(glyph_id.wrapping_add(delta))
     }
 }
 

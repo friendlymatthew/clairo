@@ -298,17 +298,15 @@ impl<'a> TrueTypeFontParser<'a> {
                     .push(platform_double);
             }
 
-            let mut subtable_map = BTreeMap::new();
+            let mut subtable_map = BTreeMap::<_, Vec<_>>::new();
             for (offset, platform_doubles) in unique_offsets {
                 self.jump(cmap_offset + offset as usize, 0)?;
 
                 if let Some(subtable) = self.parse_cmap_subtable()? {
-                    assert!(
-                        !subtable_map.contains_key(&subtable),
-                        "Can cmap subtables be duplicated?"
-                    );
-
-                    subtable_map.insert(subtable, platform_doubles);
+                    subtable_map
+                        .entry(subtable)
+                        .or_default()
+                        .extend(platform_doubles);
                 }
             }
 
@@ -331,7 +329,7 @@ impl<'a> TrueTypeFontParser<'a> {
 
         let subtable = match format {
             0 => CMapSubtable::Zero(self.parse_cmap_subtable_format_0()?),
-            4 => CMapSubtable::Four(self.parse_cmap_subtable_format_4()?),
+            4 => CMapSubtable::Four(self.parse_cmap_subtable_format_4(length)?),
             12 => CMapSubtable::Twelve(self.parse_cmap_subtable_format_12()?),
             2 | 6 | 8 | 10 | 13 | 14 => return Ok(None),
             foreign => bail!("Received unrecognized cmap table format: {foreign}."),
@@ -367,7 +365,7 @@ impl<'a> TrueTypeFontParser<'a> {
         })
     }
 
-    fn parse_cmap_subtable_format_4(&mut self) -> Result<CMapFormat4> {
+    fn parse_cmap_subtable_format_4(&mut self, length: usize) -> Result<CMapFormat4> {
         let language = self.read_u16()?;
         let seg_count_x2 = self.read_u16()?;
         let search_range = self.read_u16()?;
@@ -375,6 +373,13 @@ impl<'a> TrueTypeFontParser<'a> {
         let range_shift = self.read_u16()?;
 
         let seg_count = seg_count_x2 as usize / 2;
+        let segment_data_end = 16 + 8 * seg_count;
+        ensure!(
+            seg_count_x2.is_multiple_of(2)
+                && length.is_multiple_of(2)
+                && length >= segment_data_end,
+            "invalid cmap format 4 length or segment count"
+        );
         let end_codes = {
             let codes = self.read_vec(seg_count, Self::read_u16)?;
             ensure!(!codes.is_empty() && *codes.last().unwrap() == 0xFFFF);
@@ -389,11 +394,7 @@ impl<'a> TrueTypeFontParser<'a> {
 
         let id_range_offset = self.read_vec(seg_count, Self::read_u16)?;
 
-        if !id_range_offset.iter().all(|&id| id == 0) {
-            bail!("cmap format 4 glyph index arrays are unsupported");
-        }
-
-        let glyph_index_array = vec![];
+        let glyph_index_array = self.read_vec((length - segment_data_end) / 2, Self::read_u16)?;
 
         Ok(CMapFormat4 {
             language,
@@ -643,4 +644,34 @@ impl<'a> TrueTypeFontParser<'a> {
     impl_read_for_datatype_be!(read_u32, u32);
     impl_read_for_datatype_be!(read_i16, i16);
     impl_read_for_datatype_be!(read_i64, i64);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn format_4_maps_glyph_index_array_entries() {
+        let words: [u16; 23] = [
+            4, 46, 0, 6, 4, 1, 2, // Header
+            0x41, 0x44, 0xffff, 0, // End codes and reserved word
+            0x41, 0x42, 0xffff, // Start codes
+            0xffc0, 0xfffe, 1, // Deltas
+            0, 4, 0, // Range offsets
+            5, 0, 1, // Glyph IDs
+        ];
+        let bytes: Vec<_> = words.into_iter().flat_map(u16::to_be_bytes).collect();
+        let Some(CMapSubtable::Four(cmap)) = TrueTypeFontParser::new(&bytes)
+            .parse_cmap_subtable()
+            .unwrap()
+        else {
+            panic!("expected a format 4 subtable");
+        };
+
+        assert_eq!(cmap.find_glyph_index('A'), 1);
+        assert_eq!(cmap.find_glyph_index('B'), 3);
+        assert_eq!(cmap.find_glyph_index('C'), 0);
+        assert_eq!(cmap.find_glyph_index('D'), 0xffff);
+        assert_eq!(cmap.find_glyph_index('E'), 0);
+    }
 }

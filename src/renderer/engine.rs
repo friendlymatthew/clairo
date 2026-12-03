@@ -53,13 +53,9 @@ impl Renderer {
         eprintln!("gpu initialization took {:?}", started.elapsed());
 
         let started = Instant::now();
-        let font = TrueTypeFontParser::new(include_bytes!("../font/Lato-Regular.ttf"))
+        let font = TrueTypeFontParser::new(include_bytes!("../font/times.ttf"))
             .parse()
-            .context("could not parse Lato")?;
-
-        // let font = TrueTypeFontParser::new(include_bytes!("../font/Englebert-Regular.ttf"))
-        //     .parse()
-        //     .unwrap();
+            .context("could not parse font")?;
 
         eprintln!("font parsing took {:?}", started.elapsed());
 
