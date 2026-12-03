@@ -20,25 +20,28 @@ use crate::{
     renderer::engine::Renderer,
 };
 
-pub fn run(file_path: Option<String>) -> Result<()> {
+pub fn run(file_path: Option<String>, secret: Option<String>) -> Result<()> {
     let event_loop = EventLoop::new()?;
 
     let mut app = {
         let mut app = App::default();
 
+        let mut e = Editor::default();
+
+        e.set_secret(secret.clone());
+
         if let Some(path) = file_path.as_ref() {
-            let mut e = Editor::default();
             e.set_file_path(path);
 
-            match fs::file::read(path) {
+            match fs::file::read(path, secret) {
                 Ok(document) => e.set_document(document),
                 Err(e) => {
                     panic!("{e:?}")
                 }
             }
-
-            app.editor = e;
         }
+
+        app.editor = e;
 
         app
     };

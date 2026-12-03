@@ -26,6 +26,7 @@ pub struct Editor {
     file_path: Option<String>,
 
     input_handler: InputHandler,
+    secret: Option<String>,
 }
 
 impl Default for Editor {
@@ -37,6 +38,7 @@ impl Default for Editor {
             status_buffer: Default::default(),
             file_path: None,
             input_handler: Default::default(),
+            secret: None,
         }
     }
 }
@@ -136,6 +138,10 @@ impl Editor {
 
     pub fn text(&self) -> &str {
         self.buffer.as_str()
+    }
+
+    pub(crate) fn set_secret(&mut self, secret: Option<String>) {
+        self.secret = secret;
     }
 
     pub(crate) fn set_document(&mut self, document: fs::file::Document) {
@@ -272,6 +278,7 @@ impl Editor {
                 Mode::Insert => "insert",
                 Mode::Status | Mode::StatusError | Mode::StatusSuccess => &self.status_buffer,
             },
+            secret: self.secret.as_deref(),
         }
     }
 }
@@ -303,6 +310,7 @@ pub struct EditorView<'a> {
     pub cursor: usize,
     pub status_state: StatusState,
     pub status_text: &'a str,
+    pub secret: Option<&'a str>,
 }
 
 #[cfg(test)]

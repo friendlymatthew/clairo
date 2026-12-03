@@ -1,6 +1,7 @@
 use std::{borrow::Cow, collections::BTreeMap, io::Read, path::Path};
 
-use anyhow::{Result, ensure};
+use age::secrecy::SecretString;
+use anyhow::{Result, anyhow, ensure};
 
 use crate::editor::{
     EditorView,
@@ -30,7 +31,18 @@ pub fn write<'a>(path: &'a str, view: EditorView<'_>) -> Result<Cow<'a, str>> {
         Cow::Owned(format!("{path}.clairo"))
     };
 
-    std::fs::write(path.as_ref(), encode(view)?)?;
+    let secret = view.secret;
+
+    let mut bs = encode(view)?;
+
+    if let Some(secret) = secret {
+        let passphrase = SecretString::new(secret.into());
+        let recipient = age::scrypt::Recipient::new(passphrase.clone());
+
+        bs = age::encrypt(&recipient, &bs)?;
+    }
+
+    std::fs::write(path.as_ref(), bs)?;
 
     Ok(path)
 }
@@ -53,8 +65,17 @@ fn encode(view: EditorView<'_>) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-pub fn read(path: &str) -> Result<Document> {
-    decode(&std::fs::read(path)?)
+pub fn read(path: &str, secret: Option<String>) -> Result<Document> {
+    let bs = if let Some(secret) = secret.as_deref() {
+        let passphrase = SecretString::from(secret.to_owned());
+        let identity = age::scrypt::Identity::new(passphrase);
+
+        age::decrypt(&identity, &std::fs::read(path)?)?
+    } else {
+        std::fs::read(path)?
+    };
+
+    decode(&bs)
 }
 
 fn decode(mut remaining: &[u8]) -> Result<Document> {
