@@ -182,6 +182,7 @@ pub struct GlyphMeshCache {
 pub(super) fn append_status_bar(
     vertices: &mut Vec<TextVertex>,
     text: &str,
+    is_error: bool,
     font: &TrueTypeFontFile<'_>,
     viewport: &Viewport,
     bounds: &LayoutRect,
@@ -203,7 +204,7 @@ pub(super) fn append_status_bar(
         viewport,
         [logical(bounds.x), top],
         [logical(bounds.x + bounds.width), bottom],
-        0.025,
+        [0.025; 3],
     ));
 
     if let Some(text) = text.lines().next() {
@@ -221,8 +222,9 @@ pub(super) fn append_status_bar(
 
         vertices.extend(mesh_layout(&lines, font, viewport, cache, FONT_SIZE)?);
 
+        let font_color = if is_error { [1.0, 0.10, 0.10] } else { [0.90; 3] };
         for vertex in &mut vertices[label_start..] {
-            vertex.font_color = 0.90;
+            vertex.font_color = font_color;
         }
     }
 
@@ -234,7 +236,7 @@ fn rectangle(
     viewport: &Viewport,
     [left, top]: [f32; 2],
     [right, bottom]: [f32; 2],
-    font_color: f32,
+    font_color: [f32; 3],
 ) -> [TextVertex; 6] {
     [
         [left, top],
@@ -292,7 +294,7 @@ pub fn mesh_layout(
                 viewport,
                 [cursor_x, line.top],
                 [cursor_x + width, line.bottom],
-                0.0,
+                [0.0; 3],
             ));
         }
 
@@ -306,7 +308,7 @@ pub fn mesh_layout(
                 Entry::Vacant(entry) => entry.insert(mesh(&outline(font, mesh_id)?)?),
             };
 
-            let font_color = f32::from(line.cursor_column == Some(column));
+            let font_color = [f32::from(line.cursor_column == Some(column)); 3];
 
             for vertex in glyph_vertices {
                 let [x, y] = vertex.position;

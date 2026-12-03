@@ -52,7 +52,7 @@ impl Editor {
             return self.insert_status_text(":");
         }
 
-        if changed && matches!(from_mode, Mode::Status) {
+        if changed && matches!(from_mode, Mode::Status | Mode::StatusError) {
             self.status_buffer.clear();
         }
 
@@ -95,20 +95,20 @@ impl Editor {
             Action::CursorLeft => self.move_cursor_left(),
             Action::CursorRight => self.move_cursor_right(),
             Action::InsertText(text) => match self.mode {
-                Mode::Normal => false,
+                Mode::Normal | Mode::StatusError => false,
                 Mode::Insert => self.insert_text(text),
                 Mode::Status => self.insert_status_text(text),
             },
             Action::Backspace => match self.mode {
-                Mode::Normal => false,
+                Mode::Normal | Mode::StatusError => false,
                 Mode::Insert => self.backspace(),
                 Mode::Status => self.backspace_status(),
             },
             Action::CursorPreviousWord => self.move_cursor_previous_word(),
             Action::CursorNextWord => self.move_cursor_next_word(),
             Action::RunStatusCommand(event_loop) => match self.mode {
-                Mode::Normal | Mode::Insert => false,
-                Mode::Status => self.run_status_command(event_loop),
+                Mode::Normal | Mode::Insert | Mode::StatusError => false,
+                Mode::Status => self.run_status_command(|| event_loop.exit()),
             },
 
             Action::FindNextCharacter(c) => self.find_next_character(c),
@@ -254,7 +254,7 @@ impl Editor {
         true
     }
 
-    fn run_status_command(&mut self, event_loop: &ActiveEventLoop) -> bool {
+    fn run_status_command(&mut self, quit: impl FnOnce()) -> bool {
         if self.status_buffer.is_empty() {
             return false;
         }
@@ -264,10 +264,19 @@ impl Editor {
             .collect::<Vec<_>>();
 
         match status_buffer_text.as_slice() {
-            [':', 'w', 'q'] if let Some(fp) = self.file_path.as_ref() => {
+            [':', 'w', 'q'] => {
+                let Some(fp) = self.file_path.as_ref() else {
+                    self.status_buffer
+                        .push_str("No file path set. Use :w <path>.");
+
+                    self.mode = Mode::StatusError;
+
+                    return true;
+                };
+
                 fs::file::write(fp, self.view()).expect("failed to write");
 
-                event_loop.exit();
+                quit();
             }
             [':', 'w', ' ', fp @ ..] => {
                 let fp = fp.iter().collect::<String>();
@@ -309,10 +318,11 @@ impl Editor {
             text: self.text(),
             font_size: self.font_size(),
             cursor: self.cursor,
+            status_is_error: self.mode == Mode::StatusError,
             status_text: match self.mode {
                 Mode::Normal => "normal",
                 Mode::Insert => "insert",
-                Mode::Status => &self.status_buffer,
+                Mode::Status | Mode::StatusError => &self.status_buffer,
             },
         }
     }
@@ -325,6 +335,7 @@ pub struct EditorView<'a> {
     pub text: &'a str,
     pub font_size: f32,
     pub cursor: usize,
+    pub status_is_error: bool,
     pub status_text: &'a str,
 }
 

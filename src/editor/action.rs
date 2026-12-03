@@ -5,6 +5,7 @@ pub enum Mode {
     Normal,
     Insert,
     Status,
+    StatusError,
 }
 
 #[derive(Debug, Clone, Copy)]

@@ -9,7 +9,7 @@ pub(crate) struct TextVertex {
     pub position: [f32; 2],
     pub uv: [f32; 2],
     pub side: f32,
-    pub font_color: f32,
+    pub font_color: [f32; 3],
 }
 
 pub struct TextRenderer {
@@ -38,7 +38,7 @@ impl TextRenderer {
                 buffers: &[Some(wgpu::VertexBufferLayout {
                     array_stride: std::mem::size_of::<TextVertex>() as u64,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32],
+                    attributes: &wgpu::vertex_attr_array![0 => Float32x2, 1 => Float32x2, 2 => Float32, 3 => Float32x3],
                 })],
                 compilation_options: Default::default(),
             },

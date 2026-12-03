@@ -76,7 +76,9 @@ impl InputHandler {
             Key::Character("+" | "=") if modifiers.command => Some(Action::ZoomBy(2.0)),
             Key::Character("-" | "_") if modifiers.command => Some(Action::ZoomBy(-2.0)),
             Key::Character(_) if modifiers.command => None,
-            Key::Backspace if modifiers.command => Some(Action::DeleteLine),
+            Key::Backspace if modifiers.command && mode != Mode::StatusError => {
+                Some(Action::DeleteLine)
+            }
             Key::Left => Some(Action::CursorLeft),
             Key::Right => Some(Action::CursorRight),
             key => match mode {
@@ -93,6 +95,16 @@ impl InputHandler {
                     Key::Backspace => Some(Action::Backspace),
                     Key::Enter => Some(Action::RunStatusCommand(event_loop)),
                     _ => text.map(Action::InsertText),
+                },
+                Mode::StatusError => match key {
+                    Key::Character(":") if modifiers.all_false() => {
+                        Some(Action::SetMode(Mode::Status))
+                    }
+                    Key::Escape if modifiers.all_false() => Some(Action::SetMode(Mode::Normal)),
+                    Key::Character("i") if modifiers.all_false() => {
+                        Some(Action::SetMode(Mode::Insert))
+                    }
+                    _ => None,
                 },
             },
         }

@@ -118,6 +118,7 @@ impl Renderer {
         append_status_bar(
             &mut vertices,
             view.status_text,
+            view.status_is_error,
             &self.font,
             &viewport,
             &layout.status_bar,
