@@ -1,7 +1,7 @@
 use winit::event_loop::ActiveEventLoop;
 
 use crate::{
-    editor::{input::InputHandler, text::TextBuffer},
+    editor::{action::Mode::StatusError, input::InputHandler, text::TextBuffer},
     fs,
 };
 
@@ -180,13 +180,24 @@ impl Editor {
                     return true;
                 };
 
-                fs::file::write(fp, self.view()).expect("failed to write");
+                if let Err(e) = fs::file::write(fp, self.view()) {
+                    self.status_buffer.push_str(&format!("{:?}", e));
+                    self.mode = StatusError;
+
+                    return true;
+                }
 
                 quit();
             }
             [':', 'w', ' ', fp @ ..] => {
                 let fp = fp.iter().collect::<String>();
-                fs::file::write(&fp, self.view()).expect("failed to write")
+
+                if let Err(e) = fs::file::write(&fp, self.view()) {
+                    self.status_buffer.push_str(&format!("{:?}", e));
+                    self.mode = StatusError;
+                }
+
+                return true;
             }
             _ => {
                 // show some unrecognized status command but remain in status mode
