@@ -10,8 +10,8 @@ use crate::{
 
 use super::{
     layout::{
-        EditorLayout, GlyphMeshCache, Viewport, append_status_bar, display_cursor_destination,
-        layout_plain_text, mesh_layout,
+        DisplayLine, EditorLayout, GlyphMeshCache, Viewport, append_status_bar,
+        display_cursor_destination, layout_plain_text, mesh_layout, scroll_offset, visible_lines,
     },
     text::TextRenderer,
 };
@@ -25,6 +25,10 @@ pub struct Renderer {
     font: TrueTypeFontFile<'static>,
     text: TextRenderer,
     glyph_meshes: GlyphMeshCache,
+    lines: Vec<DisplayLine>,
+    scroll_y: f32,
+    scroll_delta: f32,
+    reveal_cursor: bool,
 }
 
 impl Renderer {
@@ -82,6 +86,10 @@ impl Renderer {
             font,
             text,
             glyph_meshes: GlyphMeshCache::default(),
+            lines: Vec::new(),
+            scroll_y: 0.0,
+            scroll_delta: 0.0,
+            reveal_cursor: false,
         })
     }
 
@@ -104,31 +112,57 @@ impl Renderer {
         )
     }
 
+    pub fn scroll_by(&mut self, delta: f32) {
+        self.scroll_delta += delta;
+        self.reveal_cursor = false;
+    }
+
+    pub fn reveal_cursor(&mut self) {
+        self.reveal_cursor = true;
+    }
+
     fn update(
         &mut self,
         view: EditorView<'_>,
         layout: &EditorLayout,
         size: PhysicalSize<u32>,
         scale_factor: f64,
+        text_dirty: bool,
     ) -> Result<()> {
         let viewport = Viewport::new(size, scale_factor);
 
-        let lines = layout_plain_text(
-            view.text,
-            &self.font,
-            view.font_size,
-            Some(viewport.width),
-            Some(view.cursor),
-            &mut self.glyph_meshes,
-        )?;
+        if text_dirty || self.lines.is_empty() {
+            self.lines = layout_plain_text(
+                view.text,
+                &self.font,
+                view.font_size,
+                Some(viewport.width),
+                Some(view.cursor),
+                &mut self.glyph_meshes,
+            )?;
+        }
+
+        let editor_height = Viewport::new(
+            PhysicalSize::new(layout.editor.width, layout.editor.height),
+            scale_factor,
+        )
+        .height;
+
+        self.scroll_y = scroll_offset(
+            &self.lines,
+            self.scroll_y + std::mem::take(&mut self.scroll_delta),
+            editor_height,
+            std::mem::take(&mut self.reveal_cursor),
+        );
 
         let mut vertices = mesh_layout(
             view.text,
-            &lines,
+            visible_lines(&self.lines, self.scroll_y, editor_height),
             &self.font,
             &viewport,
             &mut self.glyph_meshes,
             view.font_size,
+            self.scroll_y,
         )?;
 
         let document_vertex_count = vertices.len();
@@ -168,8 +202,8 @@ impl Renderer {
         let scale_factor = self.window.scale_factor();
         let layout = EditorLayout::new(size, scale_factor);
 
-        if text_dirty {
-            self.update(editor_view, &layout, size, scale_factor)?;
+        if text_dirty || self.scroll_delta != 0.0 || self.reveal_cursor || self.lines.is_empty() {
+            self.update(editor_view, &layout, size, scale_factor, text_dirty)?;
         }
 
         use wgpu::CurrentSurfaceTexture as Frame;

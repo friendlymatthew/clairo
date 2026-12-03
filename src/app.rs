@@ -3,7 +3,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use winit::{
     application::ApplicationHandler,
-    event::{ElementState, Ime, WindowEvent},
+    event::{ElementState, Ime, MouseScrollDelta, WindowEvent},
     event_loop::{ActiveEventLoop, EventLoop},
     keyboard::{Key, ModifiersState, NamedKey},
     window::{Window, WindowId},
@@ -157,6 +157,8 @@ impl ApplicationHandler for App {
                     _ => EditorKey::Other,
                 };
 
+                let before = self.editor.view();
+                let document_state = (before.cursor, before.text.len(), before.font_size);
                 if self.editor.handle_input(
                     Input::Key {
                         key,
@@ -166,17 +168,39 @@ impl ApplicationHandler for App {
                     event_loop,
                     |view, delta, x| renderer.display_cursor_destination(view, delta, x),
                 ) {
+                    let after = self.editor.view();
+                    if document_state != (after.cursor, after.text.len(), after.font_size) {
+                        renderer.reveal_cursor();
+                    }
                     self.is_layout_dirty = true;
                     window.request_redraw();
                 }
             }
             WindowEvent::Ime(Ime::Commit(text)) => {
+                let before = self.editor.view();
+                let document_state = (before.cursor, before.text.len(), before.font_size);
                 if self.editor.handle_input(
                     Input::ImeCommit(&text),
                     event_loop,
                     |view, delta, x| renderer.display_cursor_destination(view, delta, x),
                 ) {
+                    let after = self.editor.view();
+                    if document_state != (after.cursor, after.text.len(), after.font_size) {
+                        renderer.reveal_cursor();
+                    }
                     self.is_layout_dirty = true;
+                    window.request_redraw();
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let delta = match delta {
+                    MouseScrollDelta::LineDelta(_, y) => y * self.editor.font_size(),
+                    MouseScrollDelta::PixelDelta(position) => {
+                        position.to_logical::<f32>(window.scale_factor()).y
+                    }
+                };
+                if delta.is_finite() && delta != 0.0 {
+                    renderer.scroll_by(-delta);
                     window.request_redraw();
                 }
             }

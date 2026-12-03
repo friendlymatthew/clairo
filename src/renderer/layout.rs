@@ -88,6 +88,33 @@ pub struct DisplayLine {
     cursor_column: Option<usize>,
 }
 
+pub fn scroll_offset(lines: &[DisplayLine], offset: f32, height: f32, reveal_cursor: bool) -> f32 {
+    let max_offset = lines
+        .last()
+        .map_or(0.0, |line| (line.bottom + PADDING - height).max(0.0));
+
+    let offset = offset.clamp(0.0, max_offset);
+
+    if reveal_cursor
+        && height > 0.0
+        && let Some(line) = lines.iter().find(|line| line.cursor_column.is_some())
+    {
+        let first = (line.bottom - height).min(line.top);
+        let last = line.top;
+
+        return offset.clamp(first, last).clamp(0.0, max_offset);
+    }
+
+    offset
+}
+
+pub(super) fn visible_lines(lines: &[DisplayLine], top: f32, height: f32) -> &[DisplayLine] {
+    let first = lines.partition_point(|line| line.bottom <= top);
+    let remaining = &lines[first..];
+
+    &remaining[..remaining.partition_point(|line| line.top < top + height)]
+}
+
 pub fn layout_plain_text(
     text: &str,
     font: &TrueTypeFontFile<'_>,
@@ -300,7 +327,9 @@ pub fn append_status_bar(
 
         let label_start = vertices.len();
 
-        vertices.extend(mesh_layout(text, &lines, font, viewport, cache, FONT_SIZE)?);
+        vertices.extend(mesh_layout(
+            text, &lines, font, viewport, cache, FONT_SIZE, 0.0,
+        )?);
 
         let font_color = if is_error {
             [1.0, 0.10, 0.10]
@@ -345,6 +374,7 @@ pub fn mesh_layout(
     viewport: &Viewport,
     glyph_meshes: &mut GlyphMeshCache,
     font_size: f32,
+    scroll_y: f32,
 ) -> Result<Vec<TextVertex>> {
     let mut vertices = Vec::new();
 
@@ -357,7 +387,7 @@ pub fn mesh_layout(
     let scale = font_size / f32::from(font.head_table.units_per_em);
 
     for line in lines {
-        if line.bottom <= 0.0 || line.top >= viewport.height {
+        if line.bottom <= scroll_y || line.top >= scroll_y + viewport.height {
             continue;
         }
 
@@ -378,8 +408,8 @@ pub fn mesh_layout(
 
             vertices.extend(rectangle(
                 viewport,
-                [cursor_x, line.top],
-                [cursor_x + width, line.bottom],
+                [cursor_x, line.top - scroll_y],
+                [cursor_x + width, line.bottom - scroll_y],
                 [0.0; 3],
             ));
         }
@@ -399,7 +429,7 @@ pub fn mesh_layout(
             for vertex in glyph_vertices {
                 let [x, y] = vertex.position;
                 let text_x = pen_x + x * scale;
-                let text_y = line.baseline_y - y * scale;
+                let text_y = line.baseline_y - scroll_y - y * scale;
 
                 vertices.push(TextVertex {
                     position: viewport.clip_position(text_x, text_y),
