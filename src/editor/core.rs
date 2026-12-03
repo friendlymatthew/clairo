@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use winit::event_loop::ActiveEventLoop;
 
 use crate::{editor::input::InputHandler, fs};
@@ -45,7 +47,8 @@ impl Editor {
 
         self.mode = to_mode;
 
-        if changed && matches!(to_mode, Mode::Status) {
+        if matches!(to_mode, Mode::Status) {
+            self.status_buffer.clear();
             return self.insert_status_text(":");
         }
 
@@ -119,35 +122,32 @@ impl Editor {
         }
     }
 
-    fn next_word_position(&self) -> usize {
-        self.buffer[self.cursor..]
+    fn next_word_position(&self, end: usize) -> usize {
+        self.buffer[self.cursor..end]
             .char_indices()
             .skip_while(|&(_, ch)| !ch.is_whitespace())
             .find(|&(_, ch)| !ch.is_whitespace())
-            .map_or(self.buffer.len(), |(offset, _)| self.cursor + offset)
+            .map_or(end, |(offset, _)| self.cursor + offset)
     }
 
     fn move_cursor_next_word(&mut self) -> bool {
-        let next = self.next_word_position();
+        let next = self.next_word_position(self.buffer.len());
         let changed = self.cursor != next;
         self.cursor = next;
         changed
     }
 
     fn delete_to_next_word(&mut self) -> bool {
-        let out = self.buffer.chars().nth(self.cursor).expect("oob");
+        let line_end = self.cursor
+            + self.buffer[self.cursor..]
+                .lines()
+                .next()
+                .map_or(0, str::len);
 
-        let delete_until = if out.is_whitespace() {
-            self.buffer[self.cursor..]
-                .char_indices()
-                .find(|&(_, ch)| !ch.is_whitespace())
-                .map_or(self.buffer.len(), |(offset, _)| self.cursor + offset)
-        } else {
-            self.buffer[self.cursor..]
-                .char_indices()
-                .find(|&(_, ch)| ch.is_whitespace())
-                .map_or(self.buffer.len(), |(offset, _)| self.cursor + offset)
-        };
+        let delete_until = self.next_word_position(line_end);
+        if delete_until == self.cursor {
+            return false;
+        }
 
         self.buffer.replace_range(self.cursor..delete_until, "");
 
@@ -331,7 +331,6 @@ pub struct EditorView<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
     #[test]
     fn edits_report_when_text_changes() {
         let mut editor = Editor::default();
