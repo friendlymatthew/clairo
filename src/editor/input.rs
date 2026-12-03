@@ -159,8 +159,9 @@ impl InputHandler {
                 ":" => Some(Action::SetMode(Mode::Status)),
                 "l" => Some(Action::CursorRight),
                 "h" => Some(Action::CursorLeft),
-                "j" => Some(Action::CursorDown),
-                "k" => Some(Action::CursorUp),
+                // for me, i personally use j and k for the display cursor movement
+                "j" => Some(Action::MoveDisplayCursor(1)),
+                "k" => Some(Action::MoveDisplayCursor(-1)),
                 "w" => Some(Action::CursorNextWord),
                 _ => None,
             },
