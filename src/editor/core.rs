@@ -155,16 +155,16 @@ impl Editor {
     }
 
     fn find_next_character(&mut self, char: char) -> bool {
-        let seek_to = self.buffer[self.cursor + 1..]
+        let Some((seek_to, _)) = self.buffer[self.cursor..]
             .char_indices()
+            .skip(1)
             .find(|&(_, ch)| ch == char)
-            .map_or(self.cursor, |(offset, _)| offset + self.cursor + 1);
-
-        let changed = self.cursor != seek_to;
+        else {
+            return false;
+        };
 
         self.cursor = seek_to;
-
-        changed
+        true
     }
 
     fn move_cursor_previous_word(&mut self) -> bool {
